@@ -1,12 +1,13 @@
 # page5.py
 
 import sys
+import os
 import random
 from datetime import datetime
 from PyQt6 import QtCore, QtGui, QtWidgets
 from PyQt6.QtWidgets import (
-    QApplication, QWidget, QVBoxLayout, QFormLayout, QLabel,
-    QLineEdit, QSpinBox, QDoubleSpinBox, QPushButton, QMessageBox
+    QApplication, QWidget, QVBoxLayout, QHBoxLayout, QFormLayout, QLabel,
+    QLineEdit, QSpinBox, QDoubleSpinBox, QPushButton, QMessageBox, QFileDialog
 )
 
 # 中文颜色与对应英文色值
@@ -42,6 +43,10 @@ class Page5Widget(QWidget):
         self.colors_count = 6
         self.initial_countdown = 10
         self.rest_duration = 10
+        
+        # 数据存储路径（默认值）
+        self.storage_path = self._get_default_storage_path()
+        
         # 实验状态
         self.current_loop = 0
         self.current_index = 0
@@ -96,6 +101,21 @@ class Page5Widget(QWidget):
         self.colors_spin.setRange(2, len(COLOR_OPTIONS))
         self.colors_spin.setValue(self.colors_count)
         form.addRow("Colors (max 6):", self.colors_spin)
+
+        # 数据存储路径设置
+        storage_layout = QHBoxLayout()
+        self.storage_path_label = QLabel(self.storage_path)
+        self.storage_path_label.setStyleSheet("background: #f0f0f0; padding: 5px; border: 1px solid #ccc;")
+        self.storage_path_label.setWordWrap(True)
+        self.storage_path_label.setMaximumHeight(50)
+        storage_layout.addWidget(self.storage_path_label, 1)
+        
+        self.browse_btn = QPushButton("浏览...")
+        self.browse_btn.setMaximumWidth(80)
+        self.browse_btn.clicked.connect(self.browse_storage_path)
+        storage_layout.addWidget(self.browse_btn)
+        
+        form.addRow("数据存储路径:", storage_layout)
 
         self.start_btn = QPushButton("Start Stroop")
         self.start_btn.clicked.connect(self.start_experiment)
@@ -156,6 +176,31 @@ class Page5Widget(QWidget):
 
         self.setFocusPolicy(QtCore.Qt.FocusPolicy.StrongFocus)
 
+    def _get_default_storage_path(self):
+        """获取默认存储路径"""
+        try:
+            import json
+            config_file = "config/app_config.json"
+            if os.path.exists(config_file):
+                with open(config_file, 'r', encoding='utf-8') as f:
+                    config = json.load(f)
+                    return config.get('storage', {}).get('data_directory', 'data/experiments')
+        except:
+            pass
+        return 'data/experiments'
+    
+    def browse_storage_path(self):
+        """浏览并选择存储路径"""
+        directory = QFileDialog.getExistingDirectory(
+            self,
+            "选择数据存储目录",
+            self.storage_path,
+            QFileDialog.Option.ShowDirsOnly
+        )
+        if directory:
+            self.storage_path = directory
+            self.storage_path_label.setText(directory)
+
     def start_experiment(self):
         name = self.name_input.text().strip()
         if not name:
@@ -167,6 +212,16 @@ class Page5Widget(QWidget):
         self.delay = self.delay_spin.value()
         self.colors_count = self.colors_spin.value()
 
+        # 启动自动录制，传递自定义存储路径
+        main_window = self.window()
+        if hasattr(main_window, 'start_auto_recording'):
+            main_window.start_auto_recording(
+                experiment_name="mental_arithmetic",
+                participant_id=name,
+                page_name="Page5_MentalArithmetic",
+                storage_path=self.storage_path  # 使用用户选择的路径
+            )
+        
         # 初始化
         self.current_loop = 1
         self.results_per_loop = [[] for _ in range(self.loops)]
@@ -317,6 +372,11 @@ class Page5Widget(QWidget):
             self.reset_ui()
 
     def save_report(self):
+        # 停止自动录制
+        main_window = self.window()
+        if hasattr(main_window, 'stop_auto_recording'):
+            main_window.stop_auto_recording()
+        
         nowstr = datetime.now().strftime('%Y%m%d%H%M%S')
         fname = f"Stroop_{self.name}_{nowstr}_loops{self.loops}_trials{self.trials}_delay{self.delay}.txt"
         with open(fname, 'w', encoding='utf-8') as f:

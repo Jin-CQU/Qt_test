@@ -1,0 +1,29 @@
+{
+  "network": {
+    "udp_host": "192.168.1.20",
+    "udp_port": 30300,
+    "buffer_size": 8192,
+    "timeout": 0.1
+  },
+  "storage": {
+    "data_directory": "D:/5.Data/1.EoG_Experiments/Qt_test/20251109/test2",
+    "auto_create_directory": true,
+    "file_naming_pattern": "eeg_{timestamp}",
+    "backup_enabled": true,
+    "backup_directory": "data/backup"
+  },
+  "display": {
+    "default_time_window": 5,
+    "default_refresh_rate": "60 FPS",
+    "default_y_range": 100,
+    "auto_scale_enabled": false,
+    "max_display_points": 2000
+  },
+  "experiment": {
+    "default_participant_name": "",
+    "default_experiment_type": "",
+    "auto_recording": false,
+    "mark_on_page_change": true,
+    "mark_on_trial_change": true
+  }
+}

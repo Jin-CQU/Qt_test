@@ -1,12 +1,13 @@
 # page6.py
 
 import sys
+import os
 import random
 from datetime import datetime
 from PyQt6 import QtCore, QtGui, QtWidgets
 from PyQt6.QtWidgets import (
-    QApplication, QWidget, QVBoxLayout, QFormLayout, QLabel,
-    QLineEdit, QSpinBox, QDoubleSpinBox, QPushButton, QMessageBox
+    QApplication, QWidget, QVBoxLayout, QHBoxLayout, QFormLayout, QLabel,
+    QLineEdit, QSpinBox, QDoubleSpinBox, QPushButton, QMessageBox, QFileDialog
 )
 from PyQt6.QtGui import QKeySequence, QShortcut
 
@@ -26,6 +27,9 @@ class Page6Widget(QWidget):
         self.max_operand = 100
         self.initial_countdown = 10  # 实验开始前倒计时
         self.rest_duration = 10      # 循环间休息倒计时
+        
+        # 数据存储路径
+        self.storage_path = self._get_default_storage_path()
 
         # 状态变量
         self.current_loop = 0
@@ -35,6 +39,7 @@ class Page6Widget(QWidget):
         self.results_per_loop = []
         self.response_recorded = False
         self.input_enabled = True  # 控制输入的可用性
+        self.trial_start_time = None  # 记录题目显示时间
 
         # 主布局
         layout = QVBoxLayout(self)
@@ -83,6 +88,20 @@ class Page6Widget(QWidget):
         self.operand_spin.setRange(1, 100)
         self.operand_spin.setValue(self.max_operand)
         form.addRow("Max Operand:", self.operand_spin)
+
+        # 数据存储路径设置
+        storage_layout = QHBoxLayout()
+        self.storage_path_label = QLabel(self.storage_path)
+        self.storage_path_label.setStyleSheet("background: #f0f0f0; padding: 5px; border: 1px solid #ccc;")
+        self.storage_path_label.setWordWrap(True)
+        self.storage_path_label.setMaximumHeight(50)
+        storage_layout.addWidget(self.storage_path_label, 1)
+        
+        self.browse_btn = QPushButton("浏览...")
+        self.browse_btn.setMaximumWidth(80)
+        self.browse_btn.clicked.connect(self.browse_storage_path)
+        storage_layout.addWidget(self.browse_btn)
+        form.addRow("数据存储路径:", storage_layout)
 
         self.start_btn = QPushButton("Start Calculation")
         self.start_btn.clicked.connect(self.start_experiment)
@@ -149,6 +168,31 @@ class Page6Widget(QWidget):
         self.shortcut_right.setContext(QtCore.Qt.ShortcutContext.ApplicationShortcut)
         self.shortcut_right.activated.connect(lambda: self.record_response(False))
 
+    def _get_default_storage_path(self):
+        """获取默认存储路径"""
+        try:
+            import json
+            config_file = "config/app_config.json"
+            if os.path.exists(config_file):
+                with open(config_file, 'r', encoding='utf-8') as f:
+                    config = json.load(f)
+                    return config.get('storage', {}).get('data_directory', 'data/experiments')
+        except:
+            pass
+        return 'data/experiments'
+    
+    def browse_storage_path(self):
+        """浏览并选择存储路径"""
+        directory = QFileDialog.getExistingDirectory(
+            self,
+            "选择数据存储目录",
+            self.storage_path,
+            QFileDialog.Option.ShowDirsOnly
+        )
+        if directory:
+            self.storage_path = directory
+            self.storage_path_label.setText(directory)
+
     def start_experiment(self):
         name = self.name_input.text().strip()
         if not name:
@@ -159,6 +203,16 @@ class Page6Widget(QWidget):
         self.trials = self.trials_spin.value()
         self.delay = self.delay_spin.value()
         self.max_operand = self.operand_spin.value()
+
+        # 启动自动录制，传递自定义存储路径
+        main_window = self.window()
+        if hasattr(main_window, 'start_auto_recording'):
+            main_window.start_auto_recording(
+                experiment_name="mental_calculation",
+                participant_id=name,
+                page_name="Page6_MentalCalculation",
+                storage_path=self.storage_path  # 使用用户选择的路径
+            )
 
         # 隐藏提示标签
         self.instruction_label.hide()
@@ -171,6 +225,16 @@ class Page6Widget(QWidget):
         self.countdown = self.initial_countdown
         self.countdown_label.setText(f"{self.countdown}秒后开始心算实验")
         self.countdown_label.show()
+        
+        # 记录事件：实验准备阶段开始
+        if hasattr(main_window, 'data_manager'):
+            main_window.data_manager.add_event_marker(
+                'preparation_start',
+                'preparation',
+                'Page6_MentalCalculation',
+                metadata={'countdown_duration': self.initial_countdown}
+            )
+        
         QtCore.QTimer.singleShot(1000, self.update_initial_countdown)
 
     def update_initial_countdown(self):
@@ -180,9 +244,34 @@ class Page6Widget(QWidget):
             QtCore.QTimer.singleShot(1000, self.update_initial_countdown)
         else:
             self.countdown_label.hide()
+            
+            # 记录事件：实验正式开始
+            main_window = self.window()
+            if hasattr(main_window, 'data_manager'):
+                main_window.data_manager.add_event_marker(
+                    'experiment_actual_start',
+                    'experiment',
+                    'Page6_MentalCalculation',
+                    metadata={
+                        'total_loops': self.loops,
+                        'trials_per_loop': self.trials,
+                        'delay_per_trial': self.delay
+                    }
+                )
+            
             self.start_loop()
 
     def start_loop(self):
+        # 记录事件：循环开始
+        main_window = self.window()
+        if hasattr(main_window, 'data_manager'):
+            main_window.data_manager.add_event_marker(
+                f'loop_{self.current_loop}_start',
+                'experiment',
+                'Page6_MentalCalculation',
+                metadata={'loop_number': self.current_loop}
+            )
+        
         ops = OPERATIONS
         correct_flags = [True]*(self.trials//2) + [False]*(self.trials - self.trials//2)
         random.shuffle(correct_flags)
@@ -224,9 +313,28 @@ class Page6Widget(QWidget):
             self.end_loop()
             return
 
-        expr, disp, _ = self.sequence[self.current_index]
+        expr, disp, flag = self.sequence[self.current_index]
         self.task_label.setText(f"{expr} = {disp}")
         self.task_label.show()
+        
+        # 记录题目显示时间和事件
+        import time
+        self.trial_start_time = time.time()
+        main_window = self.window()
+        if hasattr(main_window, 'data_manager'):
+            main_window.data_manager.add_event_marker(
+                f'trial_{self.current_index + 1}_stimulus',
+                'experiment',
+                'Page6_MentalCalculation',
+                metadata={
+                    'loop': self.current_loop,
+                    'trial': self.current_index + 1,
+                    'expression': expr,
+                    'displayed_result': disp,
+                    'is_correct': flag
+                }
+            )
+        
         self.activateWindow()
         self.setFocus()
         QtCore.QTimer.singleShot(int(self.delay * 1000), self.next_task)
@@ -239,10 +347,36 @@ class Page6Widget(QWidget):
     def record_response(self, user_says_true: bool):
         if not self.input_enabled or self.response_recorded:
             return
+        
+        # 计算反应时间
+        import time
+        response_time = time.time()
+        reaction_time = response_time - self.trial_start_time if self.trial_start_time else 0
+        
         expr, disp, flag = self.sequence[self.current_index]
         # 用户输入记录
         self.results_per_loop[self.current_loop-1].append((expr, disp, flag, user_says_true))
         self.response_recorded = True
+        
+        # 记录事件：用户响应
+        main_window = self.window()
+        if hasattr(main_window, 'data_manager'):
+            is_correct = (user_says_true == flag)
+            main_window.data_manager.add_event_marker(
+                f'trial_{self.current_index + 1}_response',
+                'experiment',
+                'Page6_MentalCalculation',
+                metadata={
+                    'loop': self.current_loop,
+                    'trial': self.current_index + 1,
+                    'expression': expr,
+                    'displayed_result': disp,
+                    'user_answer': 'correct' if user_says_true else 'incorrect',
+                    'is_correct': is_correct,
+                    'reaction_time': round(reaction_time, 3)
+                }
+            )
+        
         # 更新按钮状态
         self.btn_true.setEnabled(False)
         self.btn_false.setEnabled(False)
@@ -263,21 +397,80 @@ class Page6Widget(QWidget):
         if not self.response_recorded:
             expr, disp, flag = self.sequence[self.current_index]
             self.results_per_loop[self.current_loop-1].append((expr, disp, flag, None))
+            
+            # 记录事件：超时未响应
+            main_window = self.window()
+            if hasattr(main_window, 'data_manager'):
+                main_window.data_manager.add_event_marker(
+                    f'trial_{self.current_index + 1}_timeout',
+                    'experiment',
+                    'Page6_MentalCalculation',
+                    metadata={
+                        'loop': self.current_loop,
+                        'trial': self.current_index + 1,
+                        'expression': expr,
+                        'displayed_result': disp,
+                        'timeout_duration': self.delay
+                    }
+                )
+        
         self.current_index += 1
         self.show_task()
 
     def end_loop(self):
+        # 记录事件：循环结束
+        main_window = self.window()
+        if hasattr(main_window, 'data_manager'):
+            # 计算本轮准确率
+            records = self.results_per_loop[self.current_loop-1]
+            correct_count = sum(1 for expr, disp, flag, user_input in records if user_input == flag)
+            accuracy = correct_count / len(records) if records else 0
+            
+            main_window.data_manager.add_event_marker(
+                f'loop_{self.current_loop}_end',
+                'experiment',
+                'Page6_MentalCalculation',
+                metadata={
+                    'loop_number': self.current_loop,
+                    'total_trials': len(records),
+                    'correct_count': correct_count,
+                    'accuracy': round(accuracy, 3)
+                }
+            )
+        
         self.task_label.hide()
         self.btn_true.hide()
         self.btn_false.hide()
         self.feedback_label.hide()
+        
         # 循环结束倒计时或结束实验
         if self.current_loop == self.loops:
+            # 记录事件：实验结束倒计时开始
+            if hasattr(main_window, 'data_manager'):
+                main_window.data_manager.add_event_marker(
+                    'experiment_ending',
+                    'ending',
+                    'Page6_MentalCalculation',
+                    metadata={'countdown_duration': self.initial_countdown}
+                )
+            
             self.countdown = self.initial_countdown
             self.countdown_label.setText(f"实验将于{self.countdown}秒后结束")
             self.countdown_label.show()
             QtCore.QTimer.singleShot(1000, self.update_end_countdown)
         else:
+            # 记录事件：休息阶段开始
+            if hasattr(main_window, 'data_manager'):
+                main_window.data_manager.add_event_marker(
+                    f'rest_after_loop_{self.current_loop}',
+                    'rest',
+                    'Page6_MentalCalculation',
+                    metadata={
+                        'rest_duration': self.rest_duration,
+                        'next_loop': self.current_loop + 1
+                    }
+                )
+            
             self.countdown = self.rest_duration
             self.countdown_label.setText(f"{self.countdown}秒后开始下一次循环")
             self.countdown_label.show()
@@ -304,6 +497,11 @@ class Page6Widget(QWidget):
             self.reset_ui()
 
     def save_report(self):
+        # 停止自动录制
+        main_window = self.window()
+        if hasattr(main_window, 'stop_auto_recording'):
+            main_window.stop_auto_recording()
+        
         nowstr = datetime.now().strftime('%Y%m%d%H%M%S')
         fname = f"Calc_{self.name}_{nowstr}_loops{self.loops}_trials{self.trials}_delay{self.delay}.txt"
         with open(fname, 'w', encoding='utf-8') as f:

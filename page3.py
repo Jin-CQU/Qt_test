@@ -1,9 +1,10 @@
 import random
 import string
+import os
 from PyQt6 import QtCore, QtWidgets, QtGui
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QFormLayout, QLabel,
-    QSpinBox, QDoubleSpinBox, QPushButton, QMessageBox, QHBoxLayout
+    QSpinBox, QDoubleSpinBox, QPushButton, QMessageBox, QHBoxLayout, QFileDialog
 )
 
 class Page3Widget(QWidget):
@@ -16,6 +17,9 @@ class Page3Widget(QWidget):
         self.n = 2
         self.trials = 20
         self.delay = 2.0  # seconds
+        
+        # 数据存储路径
+        self.storage_path = self._get_default_storage_path()
 
         # State
         self.sequence = []
@@ -39,6 +43,21 @@ class Page3Widget(QWidget):
         form_layout.addRow("N value:", self.n_spin)
         form_layout.addRow("Trials:", self.trials_spin)
         form_layout.addRow("Delay (s):", self.delay_spin)
+        
+        # 数据存储路径设置
+        storage_layout = QHBoxLayout()
+        self.storage_path_label = QLabel(self.storage_path)
+        self.storage_path_label.setStyleSheet("background: #f0f0f0; padding: 5px; border: 1px solid #ccc;")
+        self.storage_path_label.setWordWrap(True)
+        self.storage_path_label.setMaximumHeight(50)
+        storage_layout.addWidget(self.storage_path_label, 1)
+        
+        self.browse_btn = QPushButton("浏览...")
+        self.browse_btn.setMaximumWidth(80)
+        self.browse_btn.clicked.connect(self.browse_storage_path)
+        storage_layout.addWidget(self.browse_btn)
+        form_layout.addRow("数据存储路径:", storage_layout)
+        
         self.start_button = QPushButton("Start N-Back")
         self.start_button.clicked.connect(self.start_experiment)
         settings_layout.addLayout(form_layout)
@@ -110,10 +129,46 @@ class Page3Widget(QWidget):
     def enable_response(self):
         self.response_allowed = True
         self.yes_button.setEnabled(True)
-        self.no_button.setEnabled(True)
+        self.setFocusPolicy(QtCore.Qt.FocusPolicy.StrongFocus)
+        
+    def _get_default_storage_path(self):
+        """获取默认存储路径"""
+        try:
+            import json
+            config_file = "config/app_config.json"
+            if os.path.exists(config_file):
+                with open(config_file, 'r', encoding='utf-8') as f:
+                    config = json.load(f)
+                    return config.get('storage', {}).get('data_directory', 'data/experiments')
+        except:
+            pass
+        return 'data/experiments'
+    
+    def browse_storage_path(self):
+        """浏览并选择存储路径"""
+        directory = QFileDialog.getExistingDirectory(
+            self,
+            "选择数据存储目录",
+            self.storage_path,
+            QFileDialog.Option.ShowDirsOnly
+        )
+        if directory:
+            self.storage_path = directory
+            self.storage_path_label.setText(directory)
 
     def start_experiment(self):
         self.n = self.n_spin.value(); self.trials = self.trials_spin.value(); self.delay = self.delay_spin.value()
+        
+        # 启动自动录制，传递自定义存储路径
+        main_window = self.window()
+        if hasattr(main_window, 'start_auto_recording'):
+            main_window.start_auto_recording(
+                experiment_name="nback",
+                participant_id=None,
+                page_name="Page3_NBack",
+                storage_path=self.storage_path  # 使用用户选择的路径
+            )
+        
         self.settings_widget.hide()
         self.n_display_label.setText(str(self.n)); self.trials_display_label.setText(str(self.trials)); self.delay_display_label.setText(str(self.delay))
         self.summary_widget.show()
@@ -154,6 +209,11 @@ class Page3Widget(QWidget):
         self.show_next_stimulus()
 
     def end_experiment(self):
+        # 停止自动录制
+        main_window = self.window()
+        if hasattr(main_window, 'stop_auto_recording'):
+            main_window.stop_auto_recording()
+        
         self.stimulus_label.hide(); self.yes_button.hide(); self.no_button.hide(); self.summary_widget.hide()
         total = max(0, self.trials - self.n)
         msg = QMessageBox(self); msg.setWindowTitle("N-Back Results"); msg.setText(f"Your score: {self.correct_count} / {total}"); msg.exec()
