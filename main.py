@@ -22,6 +22,7 @@ from page6 import Page6Widget
 from page7 import Page7Widget
 from page8 import Page8Widget
 from page9 import Page9Widget
+from page10 import Page10Widget
 
 # 导入新增的数据管理组件
 from udp_receiver import UdpEegReceiver
@@ -170,11 +171,14 @@ class Ui_MainWindow(QMainWindow):
             participant_id: 参与者ID（可选）
             page_name: 页面名称（可选）
             storage_path: 自定义存储路径（可选，如果不提供则使用配置文件）
+            
+        Returns:
+            bool: 录制启动成功返回True，失败返回False
         """
         if not hasattr(self, 'data_manager') or self.data_manager.is_recording:
             print(f"[自动录制] 无法开始录制: data_manager={'存在' if hasattr(self, 'data_manager') else '不存在'}, "
                   f"is_recording={self.data_manager.is_recording if hasattr(self, 'data_manager') else 'N/A'}")
-            return
+            return False
         
         # 如果没有提供存储路径，从配置文件读取
         if not storage_path:
@@ -215,8 +219,10 @@ class Ui_MainWindow(QMainWindow):
             print(f"[自动录制] 已开始录制: {storage_path}/{filename}.csv")
             # 标记实验开始事件
             self.data_manager.add_event_marker('experiment_start', 'experiment', page_name or 'unknown')
+            return True
         else:
             print(f"[自动录制] 开始录制失败")
+            return False
     
     def stop_auto_recording(self):
         """
@@ -496,6 +502,19 @@ class Ui_MainWindow(QMainWindow):
         self.btn_lef_waveform.setIconSize(QtCore.QSize(32, 32))
         self.btn_lef_waveform.setObjectName("btn_lef_waveform")
         self.verticalLayout_8.addWidget(self.btn_lef_waveform)
+        
+        # 左侧眼电实验按钮
+        self.btn_lef_eog = QtWidgets.QPushButton(parent=self.left_center)
+        self.btn_lef_eog.setMinimumSize(QtCore.QSize(0, 50))
+        self.btn_lef_eog.setMaximumSize(QtCore.QSize(16777215, 50))
+        self.btn_lef_eog.setText("")
+        icon_eog = QtGui.QIcon()
+        icon_eog.addPixmap(QtGui.QPixmap("resources/icons/media.png"), QtGui.QIcon.Mode.Normal, QtGui.QIcon.State.Off)
+        self.btn_lef_eog.setIcon(icon_eog)
+        self.btn_lef_eog.setIconSize(QtCore.QSize(32, 32))
+        self.btn_lef_eog.setObjectName("btn_lef_eog")
+        self.verticalLayout_8.addWidget(self.btn_lef_eog)
+        
         # 左侧配置按钮
         self.btn_lef_config = QtWidgets.QPushButton(parent=self.left_center)
         self.btn_lef_config.setMinimumSize(QtCore.QSize(0, 50))
@@ -574,6 +593,10 @@ class Ui_MainWindow(QMainWindow):
         self.page_9.setObjectName("page_9")
         self.stackedWidget.addWidget(self.page_9)
 
+        self.page_10 = Page10Widget(self.stackedWidget)
+        self.page_10.setObjectName("page_10")
+        self.stackedWidget.addWidget(self.page_10)
+
         
         
         self.verticalLayout_9.addWidget(self.stackedWidget)
@@ -596,6 +619,7 @@ class Ui_MainWindow(QMainWindow):
             self.btn_lef_mi_lower,
             self.btn_lef_mi_upper,
             self.btn_lef_waveform,
+            self.btn_lef_eog,
             self.btn_lef_config,
             self.stackedWidget,
         )
@@ -633,6 +657,7 @@ class Ui_MainWindow(QMainWindow):
         btn_lef_mi_lower,
         btn_lef_mi_upper,
         btn_lef_waveform,
+        btn_lef_eog,
         btn_lef_config,
         stackedWidget,
     ):
@@ -645,7 +670,8 @@ class Ui_MainWindow(QMainWindow):
         btn_lef_mi_lower.clicked.connect(lambda: self.change_btn_page(6, stackedWidget))
         btn_lef_mi_upper.clicked.connect(lambda: self.change_btn_page(7, stackedWidget))
         btn_lef_waveform.clicked.connect(lambda: self.change_btn_page(8, stackedWidget))
-        btn_lef_config.clicked.connect(lambda: self.change_btn_page(9, stackedWidget))
+        btn_lef_eog.clicked.connect(lambda: self.change_btn_page(9, stackedWidget))
+        btn_lef_config.clicked.connect(lambda: self.change_btn_page(10, stackedWidget))
         stackedWidget.setCurrentIndex(0)
 
     def change_btn_page(self, current_index, stackedWidget):
@@ -701,6 +727,7 @@ class Ui_MainWindow(QMainWindow):
         self.btn_lef_mi_lower.setStyleSheet(default_style)
         self.btn_lef_mi_upper.setStyleSheet(default_style)
         self.btn_lef_waveform.setStyleSheet(default_style)
+        self.btn_lef_eog.setStyleSheet(default_style)
         self.btn_lef_config.setStyleSheet(default_style)
 
         # 根据当前页面索引设置相应按钮的高亮颜色
@@ -732,6 +759,9 @@ class Ui_MainWindow(QMainWindow):
             self.btn_lef_waveform.setStyleSheet(selected_style)
             self.proj_title.setText("实时EEG波形显示, 监控EEG数据接收状态")
         elif current_index == 9:
+            self.btn_lef_eog.setStyleSheet(selected_style)
+            self.proj_title.setText("眼电信号采集实验, 按下【开始实验】，同时开始记录眼电信号")
+        elif current_index == 10:
             self.btn_lef_config.setStyleSheet(selected_style)
             self.proj_title.setText("系统配置, 设置网络、存储和显示参数")
 

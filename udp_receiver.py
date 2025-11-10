@@ -172,7 +172,7 @@ class UdpEegReceiver(QObject):
     def _parse_eeg_packet(self, data: bytes, system_ts: float) -> List[EegDataPacket]:
         """
         解析EEG数据包（优化版本）
-        支持单通道(47字节)和多通道(188字节)格式
+        自动检测通道数：支持单通道(47字节)、多通道(47*N字节)格式
 
         Args:
             data: 原始数据包
@@ -191,22 +191,27 @@ class UdpEegReceiver(QObject):
         if len(data) < 2 or data[0] != 0xAD or data[1] != 0xAD:
             return packets
 
-        # 检查数据包长度并解析
-        if len(data) == 188:
-            # 多通道数据包：包含4个通道的数据
-            for i in range(4):
-                start_idx = i * 47
-                end_idx = start_idx + 47
+        # 自动检测通道数：数据包长度必须是47的整数倍
+        CHANNEL_FRAME_SIZE = 47
+        data_len = len(data)
+        
+        if data_len % CHANNEL_FRAME_SIZE == 0:
+            # 多通道数据包：计算通道数量
+            num_channels = data_len // CHANNEL_FRAME_SIZE
+            
+            for i in range(num_channels):
+                start_idx = i * CHANNEL_FRAME_SIZE
+                end_idx = start_idx + CHANNEL_FRAME_SIZE
                 channel_frame = data[start_idx:end_idx]
 
-                packet = self._parse_single_channel_frame(channel_frame, system_ts)
-                if packet:
-                    packets.append(packet)
-        elif len(data) >= 47:
-            # 单通道数据包
-            packet = self._parse_single_channel_frame(data, system_ts)
-            if packet:
-                packets.append(packet)
+                # 验证每个通道帧都有正确的帧头
+                if len(channel_frame) >= 2 and channel_frame[0] == 0xAD and channel_frame[1] == 0xAD:
+                    packet = self._parse_single_channel_frame(channel_frame, system_ts)
+                    if packet:
+                        packets.append(packet)
+        else:
+            # 数据包长度不是47的整数倍，记录警告
+            self.logger.warning(f"数据包长度 {data_len} 不是 {CHANNEL_FRAME_SIZE} 的整数倍，无法解析")
 
         return packets
 

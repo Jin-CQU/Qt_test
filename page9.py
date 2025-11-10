@@ -13,7 +13,7 @@ from PyQt6 import QtCore, QtWidgets
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QFormLayout, QLabel, QPushButton,
     QGroupBox, QFrame, QCheckBox, QSpinBox, QComboBox, QTextEdit, QLineEdit, QFileDialog,
-    QMessageBox, QTabWidget
+    QMessageBox, QTabWidget, QScrollArea
 )
 from PyQt6.QtCore import QTimer, Qt
 from PyQt6.QtGui import QFont
@@ -405,15 +405,55 @@ class Page9Widget(QWidget):
         parent_layout.addWidget(waveform_group, 3)  # 3:1的比例
 
     def create_control_panel(self, parent_layout):
-        """创建控制面板（整合所有关键配置）"""
-        control_group = QGroupBox("系统控制")
-        control_layout = QVBoxLayout(control_group)
+        """创建控制面板（整合所有关键配置，使用滚动区域）"""
+        # 创建滚动区域容器
+        scroll_area = QScrollArea()
+        scroll_area.setWidgetResizable(True)
+        scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll_area.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        scroll_area.setMinimumWidth(300)
+        scroll_area.setMaximumWidth(340)
+        
+        # 设置滚动区域样式
+        scroll_area.setStyleSheet("""
+            QScrollArea {
+                border: 1px solid #ddd;
+                background-color: #f9f9f9;
+            }
+            QScrollBar:vertical {
+                border: none;
+                background: #f0f0f0;
+                width: 12px;
+                margin: 0px;
+            }
+            QScrollBar::handle:vertical {
+                background: #c0c0c0;
+                min-height: 20px;
+                border-radius: 6px;
+            }
+            QScrollBar::handle:vertical:hover {
+                background: #a0a0a0;
+            }
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
+                height: 0px;
+            }
+        """)
+        
+        # 创建控制面板内容widget
+        control_widget = QWidget()
+        control_layout = QVBoxLayout(control_widget)
         control_layout.setSpacing(8)
         control_layout.setContentsMargins(10, 10, 10, 10)
         
-        # 设置控制面板的固定宽度，防止被压缩
-        control_group.setMinimumWidth(280)
-        control_group.setMaximumWidth(320)
+        # 添加标题
+        title_label = QLabel("系统控制")
+        title_font = QFont()
+        title_font.setPointSize(11)
+        title_font.setBold(True)
+        title_label.setFont(title_font)
+        title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        title_label.setStyleSheet("background: transparent; padding: 5px; color: #333;")
+        control_layout.addWidget(title_label)
 
         # === 1. UDP连接控制 ===
         udp_group = QGroupBox("UDP数据接收")
@@ -633,7 +673,12 @@ class Page9Widget(QWidget):
         control_layout.addWidget(recording_group)
 
         control_layout.addStretch()
-        parent_layout.addWidget(control_group)
+        
+        # 将控制面板内容widget设置到滚动区域
+        scroll_area.setWidget(control_widget)
+        
+        # 将滚动区域添加到父布局
+        parent_layout.addWidget(scroll_area)
 
     def create_status_area(self, main_layout):
         """创建状态信息区域"""
