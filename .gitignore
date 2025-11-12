@@ -10,4 +10,4 @@ __pycache__
 !/data/readme.txt
 
 # 日志文件
-*.log
+/logs/*
