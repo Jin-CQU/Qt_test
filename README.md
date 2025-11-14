@@ -28,11 +28,9 @@
 ```
 Qt_test/
 ├── main.py                 # 主程序入口
-├── config_manager.py       # 配置管理器
-├── config_page.py          # 配置页面
 ├── data_manager.py         # 数据管理器（核心）
 ├── udp_receiver.py         # UDP 数据接收器
-├── page1.py ~ page9.py     # 9个实验任务页面
+├── page1.py ~ page10.py    # 10个实验任务页面
 ├── config/
 │   └── app_config.json     # 应用配置文件
 ├── logs/                   # 日志文件目录

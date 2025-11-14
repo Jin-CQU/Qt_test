@@ -44,11 +44,19 @@ class Ui_MainWindow(QMainWindow):
 
     def init_data_system(self):
         """初始化数据接收和管理系统"""
-        # 创建UDP接收器（使用默认配置）
+        # 加载配置文件
+        config = self.load_config()
+        
+        # 从配置文件读取UDP设置
+        udp_host = config.get('network', {}).get('udp_host', '192.168.1.20')
+        udp_port = config.get('network', {}).get('udp_port', 30300)
+        buffer_size = config.get('network', {}).get('buffer_size', 8192)
+        
+        # 创建UDP接收器（使用配置文件中的设置）
         self.udp_receiver = UdpEegReceiver(
-            host="192.168.1.20",
-            port=30300,
-            buffer_size=8192
+            host=udp_host,
+            port=udp_port,
+            buffer_size=buffer_size
         )
 
         # 创建数据管理器
@@ -63,6 +71,23 @@ class Ui_MainWindow(QMainWindow):
             print(f"UDP接收器已启动，监听 {self.udp_receiver.host}:{self.udp_receiver.port}")
         except Exception as e:
             print(f"启动UDP接收器失败: {e}")
+
+    def load_config(self):
+        """加载配置文件"""
+        import json
+        import os
+        config_file = "config/app_config.json"
+        
+        if os.path.exists(config_file):
+            try:
+                with open(config_file, 'r', encoding='utf-8') as f:
+                    return json.load(f)
+            except Exception as e:
+                print(f"加载配置文件失败: {e}")
+                return {}
+        else:
+            print(f"配置文件不存在: {config_file}")
+            return {}
 
     def setup_data_connections(self):
         """设置数据系统的信号槽连接"""
@@ -491,41 +516,44 @@ class Ui_MainWindow(QMainWindow):
         self.btn_lef_mi_upper.setIconSize(QtCore.QSize(32, 32))
         self.btn_lef_mi_upper.setObjectName("btn_lef_mi_upper")
         self.verticalLayout_8.addWidget(self.btn_lef_mi_upper)
+        
+         # 左侧眼电实验按钮
+        self.btn_lef_eog = QtWidgets.QPushButton(parent=self.left_center)
+        self.btn_lef_eog.setMinimumSize(QtCore.QSize(0, 50))
+        self.btn_lef_eog.setMaximumSize(QtCore.QSize(16777215, 50))
+        self.btn_lef_eog.setText("")
+        icon_eog = QtGui.QIcon()
+        icon_eog.addPixmap(QtGui.QPixmap("resources/icons/owl.png"), QtGui.QIcon.Mode.Normal, QtGui.QIcon.State.Off)
+        self.btn_lef_eog.setIcon(icon_eog)
+        self.btn_lef_eog.setIconSize(QtCore.QSize(32, 32))
+        self.btn_lef_eog.setObjectName("btn_lef_eog")
+        self.verticalLayout_8.addWidget(self.btn_lef_eog)
+
         # 左侧实时波形按钮
         self.btn_lef_waveform = QtWidgets.QPushButton(parent=self.left_center)
         self.btn_lef_waveform.setMinimumSize(QtCore.QSize(0, 50))
         self.btn_lef_waveform.setMaximumSize(QtCore.QSize(16777215, 50))
         self.btn_lef_waveform.setText("")
         icon9 = QtGui.QIcon()
-        icon9.addPixmap(QtGui.QPixmap("resources/icons/like.png"), QtGui.QIcon.Mode.Normal, QtGui.QIcon.State.Off)
+        icon9.addPixmap(QtGui.QPixmap("resources/icons/Wave.png"), QtGui.QIcon.Mode.Normal, QtGui.QIcon.State.Off)
         self.btn_lef_waveform.setIcon(icon9)
         self.btn_lef_waveform.setIconSize(QtCore.QSize(32, 32))
         self.btn_lef_waveform.setObjectName("btn_lef_waveform")
         self.verticalLayout_8.addWidget(self.btn_lef_waveform)
         
-        # 左侧眼电实验按钮
-        self.btn_lef_eog = QtWidgets.QPushButton(parent=self.left_center)
-        self.btn_lef_eog.setMinimumSize(QtCore.QSize(0, 50))
-        self.btn_lef_eog.setMaximumSize(QtCore.QSize(16777215, 50))
-        self.btn_lef_eog.setText("")
-        icon_eog = QtGui.QIcon()
-        icon_eog.addPixmap(QtGui.QPixmap("resources/icons/media.png"), QtGui.QIcon.Mode.Normal, QtGui.QIcon.State.Off)
-        self.btn_lef_eog.setIcon(icon_eog)
-        self.btn_lef_eog.setIconSize(QtCore.QSize(32, 32))
-        self.btn_lef_eog.setObjectName("btn_lef_eog")
-        self.verticalLayout_8.addWidget(self.btn_lef_eog)
+       
         
         # 左侧配置按钮
-        self.btn_lef_config = QtWidgets.QPushButton(parent=self.left_center)
-        self.btn_lef_config.setMinimumSize(QtCore.QSize(0, 50))
-        self.btn_lef_config.setMaximumSize(QtCore.QSize(16777215, 50))
-        self.btn_lef_config.setText("")
-        icon10 = QtGui.QIcon()
-        icon10.addPixmap(QtGui.QPixmap("resources/icons/pikachu.png"), QtGui.QIcon.Mode.Normal, QtGui.QIcon.State.Off)
-        self.btn_lef_config.setIcon(icon10)
-        self.btn_lef_config.setIconSize(QtCore.QSize(32, 32))
-        self.btn_lef_config.setObjectName("btn_lef_config")
-        self.verticalLayout_8.addWidget(self.btn_lef_config)
+        # self.btn_lef_config = QtWidgets.QPushButton(parent=self.left_center)
+        # self.btn_lef_config.setMinimumSize(QtCore.QSize(0, 50))
+        # self.btn_lef_config.setMaximumSize(QtCore.QSize(16777215, 50))
+        # self.btn_lef_config.setText("")
+        # icon10 = QtGui.QIcon()
+        # icon10.addPixmap(QtGui.QPixmap("resources/icons/pikachu.png"), QtGui.QIcon.Mode.Normal, QtGui.QIcon.State.Off)
+        # self.btn_lef_config.setIcon(icon10)
+        # self.btn_lef_config.setIconSize(QtCore.QSize(32, 32))
+        # self.btn_lef_config.setObjectName("btn_lef_config")
+        # self.verticalLayout_8.addWidget(self.btn_lef_config)
 
         # 左侧底部的按钮
         self.verticalLayout.addWidget(self.left_center, 0, QtCore.Qt.AlignmentFlag.AlignTop)
@@ -619,9 +647,9 @@ class Ui_MainWindow(QMainWindow):
             self.btn_lef_mi_lower,
             self.btn_lef_mi_upper,
             self.btn_lef_waveform,
-            self.btn_lef_eog,
-            self.btn_lef_config,
             self.stackedWidget,
+            self.btn_lef_eog,
+            # self.btn_lef_config,
         )
 
     #     self.stackedWidget.currentChanged.connect(self.update_button_styles)
@@ -657,9 +685,9 @@ class Ui_MainWindow(QMainWindow):
         btn_lef_mi_lower,
         btn_lef_mi_upper,
         btn_lef_waveform,
-        btn_lef_eog,
-        btn_lef_config,
         stackedWidget,
+        btn_lef_eog,
+        # btn_lef_config,
     ):
         btn_lef_home.clicked.connect(lambda: self.change_btn_page(0, stackedWidget))
         btn_lef_new.clicked.connect(lambda: self.change_btn_page(1, stackedWidget))
@@ -671,7 +699,7 @@ class Ui_MainWindow(QMainWindow):
         btn_lef_mi_upper.clicked.connect(lambda: self.change_btn_page(7, stackedWidget))
         btn_lef_waveform.clicked.connect(lambda: self.change_btn_page(8, stackedWidget))
         btn_lef_eog.clicked.connect(lambda: self.change_btn_page(9, stackedWidget))
-        btn_lef_config.clicked.connect(lambda: self.change_btn_page(10, stackedWidget))
+        # btn_lef_config.clicked.connect(lambda: self.change_btn_page(10, stackedWidget))
         stackedWidget.setCurrentIndex(0)
 
     def change_btn_page(self, current_index, stackedWidget):
@@ -728,7 +756,7 @@ class Ui_MainWindow(QMainWindow):
         self.btn_lef_mi_upper.setStyleSheet(default_style)
         self.btn_lef_waveform.setStyleSheet(default_style)
         self.btn_lef_eog.setStyleSheet(default_style)
-        self.btn_lef_config.setStyleSheet(default_style)
+        # self.btn_lef_config.setStyleSheet(default_style)
 
         # 根据当前页面索引设置相应按钮的高亮颜色
         if current_index == 0:
@@ -761,9 +789,9 @@ class Ui_MainWindow(QMainWindow):
         elif current_index == 9:
             self.btn_lef_eog.setStyleSheet(selected_style)
             self.proj_title.setText("眼电信号采集实验, 按下【开始实验】，同时开始记录眼电信号")
-        elif current_index == 10:
-            self.btn_lef_config.setStyleSheet(selected_style)
-            self.proj_title.setText("系统配置, 设置网络、存储和显示参数")
+        # elif current_index == 10:
+        #     self.btn_lef_config.setStyleSheet(selected_style)
+        #     self.proj_title.setText("系统配置, 设置网络、存储和显示参数")
 
     def retranslateUi(self, MainWindow):
         _translate = QtCore.QCoreApplication.translate

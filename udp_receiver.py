@@ -65,6 +65,22 @@ class UdpEegReceiver(QObject):
         self.last_status_update = time.time()
         self.status_update_interval = 1.0  # 每秒更新一次状态
 
+    def update_connection_settings(self, host: str, port: int):
+        """
+        更新UDP连接设置（只能在停止状态下更新）
+        
+        Args:
+            host: 新的监听主机地址
+            port: 新的监听端口号
+        """
+        if self.running:
+            self.logger.warning("无法在运行状态下更新连接设置，请先停止接收器")
+            raise RuntimeError("无法在运行状态下更新连接设置，请先停止接收器")
+        
+        self.host = host
+        self.port = port
+        self.logger.info(f"UDP连接设置已更新: {self.host}:{self.port}")
+
     def start(self):
         """启动UDP接收器"""
         if self.running:

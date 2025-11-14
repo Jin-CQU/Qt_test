@@ -15,7 +15,7 @@
   "display": {
     "default_time_window": 5,
     "default_refresh_rate": "60 FPS",
-    "default_y_range": 100,
+    "default_y_range": 200,
     "auto_scale_enabled": false,
     "max_display_points": 2000
   },

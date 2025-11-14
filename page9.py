@@ -55,20 +55,42 @@ class ChannelPlotWidget(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(5, 5, 5, 5)
 
-        # 通道标题
+        # 通道标题（优化样式）
         title_label = QLabel(f"通道 {self.channel_num}")
         title_font = QFont()
-        title_font.setPointSize(10)
+        title_font.setPointSize(9)
         title_font.setBold(True)
         title_label.setFont(title_font)
+        title_label.setStyleSheet("padding: 2px; color: #333;")
         layout.addWidget(title_label)
 
         # 创建绘图组件
         self.plot_widget = pg.PlotWidget()
-        self.plot_widget.setLabel('left', '幅度', 'μV')
-        self.plot_widget.setLabel('bottom', '时间', 's')
-        self.plot_widget.showGrid(x=True, y=True)
-        self.plot_widget.setMaximumHeight(200)
+        
+        # 设置坐标轴标签（调整样式和间距）
+        self.plot_widget.setLabel('left', '幅度 (μV)', **{'font-size': '9pt'})
+        self.plot_widget.setLabel('bottom', '时间 (s)', **{'font-size': '9pt'})
+        
+        # 调整坐标轴与标签的距离
+        axis_left = self.plot_widget.getAxis('left')
+        axis_bottom = self.plot_widget.getAxis('bottom')
+        
+        # 设置字体大小，减小标签与坐标轴的距离
+        font = QFont()
+        font.setPointSize(8)
+        axis_left.setStyle(tickFont=font)
+        axis_bottom.setStyle(tickFont=font)
+        
+        # 调整坐标轴文本间距（减小边距）
+        axis_left.setWidth(45)  # 左侧轴宽度，默认约60-80
+        axis_bottom.setHeight(35)  # 底部轴高度，默认约50-60
+        
+        self.plot_widget.showGrid(x=True, y=True, alpha=0.3)  # 增加网格透明度
+        self.plot_widget.setMinimumHeight(200)  # 增加最小高度到200
+        self.plot_widget.setMaximumHeight(280)  # 增加最大高度到280
+        
+        # 设置背景颜色为白色，提升美观度
+        self.plot_widget.setBackground('w')
 
         # 设置坐标轴范围（固定不变）
         self.plot_widget.setYRange(-100, 100)  # ±100μV范围（缩小以便看清数据）
@@ -87,12 +109,15 @@ class ChannelPlotWidget(QWidget):
         view_box.setLimits(xMin=0, xMax=10, yMin=-100, yMax=100)
         view_box.setRange(xRange=(0, 10), yRange=(-100, 100), padding=0)
 
-        # 创建曲线（线条和点标记）
+        # 创建曲线（优化显示效果）
         self.curve = self.plot_widget.plot(
+            # pen=pg.mkPen(color=(0, 100, 200), width=1.5),  # 蓝色线条，宽度1.5像素
+            # symbol=None,                                    # 移除点标记，线条更流畅
+            # antialias=True                                  # 启用抗锯齿，线条更平滑
             pen=pg.mkPen(color='b', width=0.5),  # 线条宽度0.5像素（可调节：0.5-3）
             symbol='o',                         # 添加圆点标记
             symbolSize=1,                       # 点的大小（可调节：1-5）
-            symbolBrush='b'                     # 点的颜色
+            symbolBrush='b'
         )
         
         # 性能优化：启用剪裁以只渲染可见区域
@@ -100,11 +125,12 @@ class ChannelPlotWidget(QWidget):
 
         layout.addWidget(self.plot_widget)
 
-        # 统计信息标签
+        # 统计信息标签（紧凑样式）
         self.stats_label = QLabel("等待数据...")
         stats_font = QFont()
-        stats_font.setPointSize(8)
+        stats_font.setPointSize(7)
         self.stats_label.setFont(stats_font)
+        self.stats_label.setStyleSheet("color: #666; padding: 2px;")
         layout.addWidget(self.stats_label)
 
     def update_data(self, timestamp: float, data_value: float):
@@ -363,21 +389,34 @@ class Page9Widget(QWidget):
         pass
 
     def create_waveform_area(self, parent_layout):
-        """创建波形显示区域"""
+        """创建波形显示区域（带滚动条支持）"""
         # 波形显示组框
         waveform_group = QGroupBox("实时波形")
         waveform_layout = QVBoxLayout(waveform_group)
 
-        # 通道选择区域
+        # 通道选择区域（优化样式）
         channel_select_frame = QFrame()
+        channel_select_frame.setStyleSheet("""
+            QFrame {
+                background-color: #f5f5f5;
+                border: 1px solid #ddd;
+                border-radius: 3px;
+                padding: 5px;
+            }
+        """)
         channel_select_layout = QHBoxLayout(channel_select_frame)
-        channel_select_layout.addWidget(QLabel("显示通道:"))
+        channel_select_layout.setContentsMargins(5, 5, 5, 5)
+        
+        label = QLabel("显示通道:")
+        label.setStyleSheet("font-weight: bold; color: #333;")
+        channel_select_layout.addWidget(label)
 
         # 创建8个通道的复选框
         self.channel_checkboxes = {}
         for i in range(8):
             checkbox = QCheckBox(f"CH{i}")
-            checkbox.setChecked(i < 4)  # 默认显示前4个通道
+            # note: 控制显示通道数量
+            checkbox.setChecked(i < 6)  # 默认显示前6个通道（修改为6）
             checkbox.stateChanged.connect(self.on_channel_toggled)
             self.channel_checkboxes[i] = checkbox
             channel_select_layout.addWidget(checkbox)
@@ -385,9 +424,58 @@ class Page9Widget(QWidget):
         channel_select_layout.addStretch()
         waveform_layout.addWidget(channel_select_frame)
 
-        # 创建8个通道的波形显示组件
+        # 创建滚动区域来包装波形显示
+        scroll_area = QScrollArea()
+        scroll_area.setWidgetResizable(True)
+        scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        scroll_area.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        
+        # 设置滚动区域样式
+        scroll_area.setStyleSheet("""
+            QScrollArea {
+                border: 1px solid #ddd;
+                background-color: white;
+            }
+            QScrollBar:horizontal {
+                border: none;
+                background: #f0f0f0;
+                height: 12px;
+                margin: 0px;
+            }
+            QScrollBar::handle:horizontal {
+                background: #c0c0c0;
+                min-width: 20px;
+                border-radius: 6px;
+            }
+            QScrollBar::handle:horizontal:hover {
+                background: #a0a0a0;
+            }
+            QScrollBar:vertical {
+                border: none;
+                background: #f0f0f0;
+                width: 12px;
+                margin: 0px;
+            }
+            QScrollBar::handle:vertical {
+                background: #c0c0c0;
+                min-height: 20px;
+                border-radius: 6px;
+            }
+            QScrollBar::handle:vertical:hover {
+                background: #a0a0a0;
+            }
+            QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal,
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
+                height: 0px;
+                width: 0px;
+            }
+        """)
+
+        # 创建8个通道的波形显示组件容器
         self.channels_container = QWidget()
         channels_layout = QGridLayout(self.channels_container)
+        channels_layout.setSpacing(5)  # 设置组件间距
+        channels_layout.setContentsMargins(5, 5, 5, 5)
 
         # 2x4布局显示8个通道
         for row in range(2):
@@ -396,12 +484,21 @@ class Page9Widget(QWidget):
                 plot_widget = ChannelPlotWidget(channel_num)
                 self.channel_plots[channel_num] = plot_widget
 
+                # 设置每个通道图的固定最小尺寸，防止被压缩
+                plot_widget.setMinimumSize(300, 270)  # 宽度300，高度从220增加到270
+                
                 # 根据复选框状态设置初始启用状态
                 plot_widget.set_enabled(self.channel_checkboxes[channel_num].isChecked())
 
                 channels_layout.addWidget(plot_widget, row, col)
 
-        waveform_layout.addWidget(self.channels_container)
+        # 设置容器的最小尺寸（确保能容纳所有通道）
+        self.channels_container.setMinimumSize(1240, 560)  # 4列x300 + 间距, 2行x270 + 间距
+        
+        # 将容器放入滚动区域
+        scroll_area.setWidget(self.channels_container)
+        
+        waveform_layout.addWidget(scroll_area)
         parent_layout.addWidget(waveform_group, 3)  # 3:1的比例
 
     def create_control_panel(self, parent_layout):
@@ -681,14 +778,25 @@ class Page9Widget(QWidget):
         parent_layout.addWidget(scroll_area)
 
     def create_status_area(self, main_layout):
-        """创建状态信息区域"""
-        status_group = QGroupBox("系统状态和日志")
+        """创建状态信息区域（紧凑但可滚动版本）"""
+        status_group = QGroupBox("状态")
+        status_group.setMaximumHeight(90)  # 限制整个组框高度
         status_layout = QVBoxLayout(status_group)
+        status_layout.setContentsMargins(3, 3, 3, 3)
+        status_layout.setSpacing(0)
 
-        # 状态信息显示
+        # 状态信息显示（紧凑但保留滚动功能）
         self.status_text = QTextEdit()
-        self.status_text.setMaximumHeight(100)
+        self.status_text.setMaximumHeight(60)  # 最大高度60px，约3-4行
         self.status_text.setReadOnly(True)
+        self.status_text.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)  # 需要时显示滚动条
+        self.status_text.setStyleSheet("""
+            QTextEdit {
+                font-size: 8pt;
+                padding: 3px;
+                border: 1px solid #ccc;
+            }
+        """)
         status_layout.addWidget(self.status_text)
 
         main_layout.addWidget(status_group)
@@ -837,10 +945,19 @@ class Page9Widget(QWidget):
         
         if self.udp_receiver and not self.udp_receiver.running:
             try:
+                # 读取UI上的IP和端口设置
+                new_host = self.udp_host_edit.text().strip()
+                new_port = self.udp_port_spin.value()
+                
+                # 更新UDP接收器的连接设置
+                self.udp_receiver.update_connection_settings(new_host, new_port)
+                
+                # 启动UDP接收器
                 self.udp_receiver.start()
-                self.log_message("UDP接收已启动")
+                self.log_message(f"UDP接收已启动 ({new_host}:{new_port})")
             except Exception as e:
                 self.log_message(f"启动UDP失败: {e}")
+                QMessageBox.warning(self, "启动失败", f"无法启动UDP接收器：\n{e}")
                 return
         else:
             self.log_message("UDP接收已恢复")
@@ -1038,6 +1155,11 @@ class Page9Widget(QWidget):
         timestamp = datetime.now().strftime("%H:%M:%S")
         log_entry = f"[{timestamp}] {message}"
         self.status_text.append(log_entry)
+        
+        # 自动滚动到最新消息
+        self.status_text.verticalScrollBar().setValue(
+            self.status_text.verticalScrollBar().maximum()
+        )
 
         # 限制日志行数
         document = self.status_text.document()
