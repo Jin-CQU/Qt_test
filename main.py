@@ -23,6 +23,7 @@ from page7 import Page7Widget
 from page8 import Page8Widget
 from page9 import Page9Widget
 from page10 import Page10Widget
+from page11 import Page11Widget
 
 # 导入新增的数据管理组件
 from udp_receiver import UdpEegReceiver
@@ -529,6 +530,18 @@ class Ui_MainWindow(QMainWindow):
         self.btn_lef_eog.setObjectName("btn_lef_eog")
         self.verticalLayout_8.addWidget(self.btn_lef_eog)
 
+        # 左侧SSVEP实验按钮
+        self.btn_lef_ssvep = QtWidgets.QPushButton(parent=self.left_center)
+        self.btn_lef_ssvep.setMinimumSize(QtCore.QSize(0, 50))
+        self.btn_lef_ssvep.setMaximumSize(QtCore.QSize(16777215, 50))
+        self.btn_lef_ssvep.setText("")
+        icon_ssvep = QtGui.QIcon()
+        icon_ssvep.addPixmap(QtGui.QPixmap("resources/icons/hacker.png"), QtGui.QIcon.Mode.Normal, QtGui.QIcon.State.Off)
+        self.btn_lef_ssvep.setIcon(icon_ssvep)
+        self.btn_lef_ssvep.setIconSize(QtCore.QSize(32, 32))
+        self.btn_lef_ssvep.setObjectName("btn_lef_ssvep")
+        self.verticalLayout_8.addWidget(self.btn_lef_ssvep)
+
         # 左侧实时波形按钮
         self.btn_lef_waveform = QtWidgets.QPushButton(parent=self.left_center)
         self.btn_lef_waveform.setMinimumSize(QtCore.QSize(0, 50))
@@ -617,13 +630,19 @@ class Ui_MainWindow(QMainWindow):
         self.page_8.setObjectName("page_8")
         self.stackedWidget.addWidget(self.page_8)
 
-        self.page_9 = Page9Widget(self.stackedWidget, udp_receiver=self.udp_receiver, data_manager=self.data_manager)
-        self.page_9.setObjectName("page_9")
-        self.stackedWidget.addWidget(self.page_9)
-
+        # 重新排列：先放page10，再放page11，最后放page9（实时波形显示）
         self.page_10 = Page10Widget(self.stackedWidget)
         self.page_10.setObjectName("page_10")
         self.stackedWidget.addWidget(self.page_10)
+
+        self.page_11 = Page11Widget(self.stackedWidget)
+        self.page_11.setObjectName("page_11")
+        self.stackedWidget.addWidget(self.page_11)
+
+        # 将实时EEG波形显示（page9）放到最后一个索引（索引10）
+        self.page_9 = Page9Widget(self.stackedWidget, udp_receiver=self.udp_receiver, data_manager=self.data_manager)
+        self.page_9.setObjectName("page_9")
+        self.stackedWidget.addWidget(self.page_9)
 
         
         
@@ -649,6 +668,7 @@ class Ui_MainWindow(QMainWindow):
             self.btn_lef_waveform,
             self.stackedWidget,
             self.btn_lef_eog,
+            self.btn_lef_ssvep,
             # self.btn_lef_config,
         )
 
@@ -687,6 +707,7 @@ class Ui_MainWindow(QMainWindow):
         btn_lef_waveform,
         stackedWidget,
         btn_lef_eog,
+        btn_lef_ssvep,
         # btn_lef_config,
     ):
         btn_lef_home.clicked.connect(lambda: self.change_btn_page(0, stackedWidget))
@@ -697,9 +718,10 @@ class Ui_MainWindow(QMainWindow):
         btn_lef_ma.clicked.connect(lambda: self.change_btn_page(5, stackedWidget))
         btn_lef_mi_lower.clicked.connect(lambda: self.change_btn_page(6, stackedWidget))
         btn_lef_mi_upper.clicked.connect(lambda: self.change_btn_page(7, stackedWidget))
-        btn_lef_waveform.clicked.connect(lambda: self.change_btn_page(8, stackedWidget))
-        btn_lef_eog.clicked.connect(lambda: self.change_btn_page(9, stackedWidget))
-        # btn_lef_config.clicked.connect(lambda: self.change_btn_page(10, stackedWidget))
+        btn_lef_eog.clicked.connect(lambda: self.change_btn_page(8, stackedWidget))
+        btn_lef_ssvep.clicked.connect(lambda: self.change_btn_page(9, stackedWidget))
+        btn_lef_waveform.clicked.connect(lambda: self.change_btn_page(10, stackedWidget))
+        # btn_lef_config.clicked.connect(lambda: self.change_btn_page(11, stackedWidget))
         stackedWidget.setCurrentIndex(0)
 
     def change_btn_page(self, current_index, stackedWidget):
@@ -754,8 +776,9 @@ class Ui_MainWindow(QMainWindow):
         self.btn_lef_ma.setStyleSheet(default_style)
         self.btn_lef_mi_lower.setStyleSheet(default_style)
         self.btn_lef_mi_upper.setStyleSheet(default_style)
-        self.btn_lef_waveform.setStyleSheet(default_style)
         self.btn_lef_eog.setStyleSheet(default_style)
+        self.btn_lef_ssvep.setStyleSheet(default_style)
+        self.btn_lef_waveform.setStyleSheet(default_style)
         # self.btn_lef_config.setStyleSheet(default_style)
 
         # 根据当前页面索引设置相应按钮的高亮颜色
@@ -784,12 +807,15 @@ class Ui_MainWindow(QMainWindow):
             self.btn_lef_mi_upper.setStyleSheet(selected_style)
             self.proj_title.setText("Motor Imagery(Upper Limb), 按下【开始实验】，同时开始记录脑电信号")
         elif current_index == 8:
-            self.btn_lef_waveform.setStyleSheet(selected_style)
-            self.proj_title.setText("实时EEG波形显示, 监控EEG数据接收状态")
-        elif current_index == 9:
             self.btn_lef_eog.setStyleSheet(selected_style)
             self.proj_title.setText("眼电信号采集实验, 按下【开始实验】，同时开始记录眼电信号")
-        # elif current_index == 10:
+        elif current_index == 9:
+            self.btn_lef_ssvep.setStyleSheet(selected_style)
+            self.proj_title.setText("SSVEP实验, 稳态视觉诱发电位实验")
+        elif current_index == 10:
+            self.btn_lef_waveform.setStyleSheet(selected_style)
+            self.proj_title.setText("实时EEG波形显示, 监控EEG数据接收状态")
+        # elif current_index == 11:
         #     self.btn_lef_config.setStyleSheet(selected_style)
         #     self.proj_title.setText("系统配置, 设置网络、存储和显示参数")
 

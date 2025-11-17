@@ -6,7 +6,7 @@
     "timeout": 0.1
   },
   "storage": {
-    "data_directory": "D:/5.Data/1.EoG_Experiments/Qt_test/20251109/test2",
+    "data_directory": "D:/5.Data/2.SSVEP_Experiments/20251117/WZJ/ssvep_5",
     "auto_create_directory": true,
     "file_naming_pattern": "eeg_{timestamp}",
     "backup_enabled": true,
