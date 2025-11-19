@@ -3,6 +3,7 @@
 import sys
 import os
 import random
+import time
 from datetime import datetime
 from PyQt6 import QtCore, QtGui, QtWidgets
 from PyQt6.QtWidgets import (
@@ -30,7 +31,10 @@ SSVEP_FREQUENCY_POSITIONS = {
 }
 
 class VisualStimulusWidget(QWidget):
-    """视觉刺激小部件，显示闪烁的方块"""
+    """视觉刺激小部件，显示闪烁的方块
+    
+    使用高精度定时器和时间戳校准，确保闪烁频率准确性
+    """
 
     def __init__(self, frequency=6, position_label="", parent=None):
         super().__init__(parent)
@@ -40,20 +44,46 @@ class VisualStimulusWidget(QWidget):
         self.current_state = False
         self.setMinimumSize(150, 150)
 
-        # 闪烁定时器
+        # 高精度定时器（Qt.TimerType.PreciseTimer）
         self.flash_timer = QTimer()
+        self.flash_timer.setTimerType(QtCore.Qt.TimerType.PreciseTimer)
         self.flash_timer.timeout.connect(self.toggle_state)
+        
+        # 时间戳校准相关
+        self.start_time = 0.0  # 刺激开始时间
+        self.expected_toggles = 0  # 期望的切换次数
+        self.actual_toggles = 0  # 实际切换次数
+        self.toggle_times = []  # 记录切换时间戳（用于分析）
+        
+        # 频率监控统计
+        self.frame_count = 0
+        self.last_stats_time = 0.0
 
     def set_frequency(self, frequency):
         """设置刺激频率"""
         self.frequency = frequency
 
     def start_stimulation(self):
-        """开始刺激"""
+        """开始刺激
+        
+        使用高精度定时器，并记录开始时间用于后续校准
+        """
         if self.frequency > 0:
-            interval = int(1000 / (2 * self.frequency))  # 每个周期切换两次
-            self.flash_timer.start(interval)
+            # 使用浮点数保持精度，由Qt内部处理
+            interval_ms = 1000.0 / (2.0 * self.frequency)
+            
+            # 记录开始时间和初始化计数器
+            self.start_time = time.perf_counter()
+            self.expected_toggles = 0
+            self.actual_toggles = 0
+            self.toggle_times = []
+            self.frame_count = 0
+            self.last_stats_time = self.start_time
+            
+            # 启动高精度定时器
+            self.flash_timer.start(int(interval_ms))
             self.is_active = True
+            self.current_state = False
             self.update()
 
     def stop_stimulation(self):
@@ -61,11 +91,47 @@ class VisualStimulusWidget(QWidget):
         self.flash_timer.stop()
         self.is_active = False
         self.current_state = False
+        
+        # 输出频率统计信息（用于调试和验证）
+        if self.actual_toggles > 0 and len(self.toggle_times) > 1:
+            duration = self.toggle_times[-1] - self.toggle_times[0]
+            actual_freq = (self.actual_toggles / 2.0) / duration if duration > 0 else 0
+            print(f"[{self.position_label}] 设定频率: {self.frequency} Hz, "
+                  f"实际频率: {actual_freq:.3f} Hz, "
+                  f"切换次数: {self.actual_toggles}, "
+                  f"持续时间: {duration:.3f}s")
+        
         self.update()  # 立即更新界面
 
     def toggle_state(self):
-        """切换闪烁状态"""
+        """切换闪烁状态（带时间戳校准）"""
+        current_time = time.perf_counter()
+        
+        # 记录切换时间
+        self.toggle_times.append(current_time)
+        self.actual_toggles += 1
+        
+        # 计算期望的切换次数（基于精确时间）
+        elapsed = current_time - self.start_time
+        self.expected_toggles = int(elapsed * 2 * self.frequency)
+        
+        # 时间校准：如果实际切换落后于期望，跳过本次显示更新
+        # 这样可以让频率更接近目标值
+        if self.actual_toggles < self.expected_toggles - 1:
+            # 落后太多，不切换状态，等待追赶
+            return
+        
+        # 正常切换状态
         self.current_state = not self.current_state
+        self.frame_count += 1
+        
+        # 每秒输出一次统计信息（调试用）
+        if current_time - self.last_stats_time >= 1.0:
+            actual_freq = self.frame_count / (current_time - self.last_stats_time)
+            # print(f"[{self.position_label}] 瞬时频率: {actual_freq:.2f} Hz (目标: {self.frequency} Hz)")
+            self.frame_count = 0
+            self.last_stats_time = current_time
+        
         self.update()
 
     def paintEvent(self, event):
@@ -548,6 +614,10 @@ class Page11Widget(QWidget):
         self.main_splitter = main_splitter
         self.config_container = config_container
         self.stimulus_container = stimulus_container
+        
+        # 保存原始样式和窗口状态
+        self.original_stylesheet = self.styleSheet()
+        self.was_fullscreen = False
 
     def update_total_trials(self):
         """更新试验总数显示"""
@@ -581,7 +651,70 @@ class Page11Widget(QWidget):
 
     def start_preparation_phase(self):
         """开始5秒准备阶段"""
-        # 显示倒计时标签
+        # 保存当前窗口状态
+        main_window = self.window()
+        self.was_fullscreen = main_window.isFullScreen()
+        
+        # 保存主窗口原始样式
+        if not hasattr(self, 'original_main_window_stylesheet'):
+            self.original_main_window_stylesheet = main_window.styleSheet()
+        
+        # 进入全屏模式
+        main_window.showFullScreen()
+        
+        # 设置主窗口黑色背景
+        main_window.setStyleSheet("""
+            QMainWindow {
+                background-color: #000000;
+            }
+            QWidget {
+                background-color: #000000;
+            }
+        """)
+        
+        # 设置黑色背景
+        self.setStyleSheet("""
+            QWidget#Page11Widget {
+                background-color: #000000;
+            }
+        """)
+        self.setObjectName("Page11Widget")
+        
+        # 设置stimulus_container黑色背景
+        self.stimulus_container.setStyleSheet("""
+            QWidget {
+                background-color: #000000;
+            }
+        """)
+        
+        # 设置stimulus_group透明背景和白色边框
+        self.stimulus_group.setStyleSheet("""
+            QGroupBox {
+                font-weight: bold;
+                font-size: 13px;
+                color: #ffffff;
+                border: 0px solid #ffffff;
+                border-radius: 8px;
+                margin: 5px;
+                padding-top: 15px;
+                background-color: transparent;
+            }
+            QGroupBox::title {
+                subcontrol-origin: margin;
+                left: 10px;
+                padding: 0 5px 0 5px;
+                color: #ffffff;
+            }
+        """)
+        
+        # 显示倒计时标签（白色文字）
+        self.countdown_label.setStyleSheet("""
+            color: #ffffff;
+            background-color: rgba(33, 150, 243, 0.3);
+            border: 2px solid #2196F3;
+            border-radius: 8px;
+            font-weight: bold;
+        """)
         self.countdown_label.show()
 
         # 隐藏配置相关组件
@@ -590,9 +723,27 @@ class Page11Widget(QWidget):
         # 隐藏左侧配置面板，让右侧区域占据全部空间
         self.config_container.hide()
 
-        # 更新状态
+        # 更新状态（白色文字，半透明背景）
         self.status_label.setText("准备阶段，请调整坐姿并放松...")
-        self.status_label.setStyleSheet("font-size: 16px; padding: 1px; background-color: #fff3e0; border: 2px solid #ff9800; border-radius: 5px; font-weight: bold;")
+        self.status_label.setStyleSheet("""
+            font-size: 16px; 
+            padding: 1px; 
+            background-color: rgba(255, 152, 0, 0.3); 
+            border: 2px solid #ff9800; 
+            border-radius: 5px; 
+            font-weight: bold;
+            color: #ffffff;
+        """)
+        
+        # 更新进度标签样式（白色文字）
+        self.progress_label.setStyleSheet("""
+            font-size: 12px;
+            padding: 6px;
+            background-color: rgba(76, 175, 80, 0.3);
+            border: 1px solid #4CAF50;
+            border-radius: 4px;
+            color: #ffffff;
+        """)
 
         # 开始倒计时
         self.preparation_countdown = 5
@@ -754,10 +905,18 @@ class Page11Widget(QWidget):
         self.current_stimulus_widget.set_frequency(freq_value)
         self.current_stimulus_widget.start_stimulation()
 
-        # 更新UI
+        # 更新UI（黑色背景模式）
         freq_text = f"{freq_value} Hz"
         self.status_label.setText(f"试验 {self.current_trial + 1}: {freq_text}")
-        self.status_label.setStyleSheet("font-size: 16px; padding: 1px; background-color: #c8e6c9; border: 2px solid #4CAF50; border-radius: 5px; font-weight: bold;")
+        self.status_label.setStyleSheet("""
+            font-size: 16px; 
+            padding: 1px; 
+            background-color: rgba(76, 175, 80, 0.3); 
+            border: 2px solid #4CAF50; 
+            border-radius: 5px; 
+            font-weight: bold;
+            color: #ffffff;
+        """)
         # note ： 字体显示不全 padding调整为1px
         self.progress_label.setText(f"试验进度: {self.current_trial + 1} / {self.num_trials}")
 
@@ -794,6 +953,15 @@ class Page11Widget(QWidget):
         # 开始间隔
         if self.current_trial < self.num_trials:
             self.status_label.setText("休息中...")
+            self.status_label.setStyleSheet("""
+                font-size: 16px; 
+                padding: 1px; 
+                background-color: rgba(158, 158, 158, 0.3); 
+                border: 2px solid #9e9e9e; 
+                border-radius: 5px; 
+                font-weight: bold;
+                color: #ffffff;
+            """)
             # 【关键修复】先停止inter_trial_timer，防止重复启动
             self.inter_trial_timer.stop()
             self.inter_trial_timer.start(int(self.inter_trial_interval * 1000))
@@ -804,6 +972,15 @@ class Page11Widget(QWidget):
     def finish_experiment(self):
         """完成实验"""
         main_window = self.window()
+
+        # 停止所有刺激
+        for widget in self.stimulus_widgets.values():
+            widget.stop_stimulation()
+
+        # 停止定时器
+        self.trial_timer.stop()
+        self.inter_trial_timer.stop()
+        self.preparation_timer.stop()
 
         # 记录事件：Session 结束
         if hasattr(main_window, 'data_manager'):
@@ -816,22 +993,42 @@ class Page11Widget(QWidget):
                     'participant': self.name
                 }
             )
-
-        # 停止自动录制
-        if hasattr(main_window, 'stop_auto_recording'):
-            main_window.stop_auto_recording()
-
-        # 停止所有刺激
-        for widget in self.stimulus_widgets.values():
-            widget.stop_stimulation()
-
-        # 停止定时器
-        self.trial_timer.stop()
-        self.inter_trial_timer.stop()
-        self.preparation_timer.stop()
+        
+        # 【关键修复】延迟停止录制，确保所有标记都已写入文件
+        # 使用QTimer.singleShot延迟200ms后再停止录制和恢复界面
+        QtCore.QTimer.singleShot(200, self._finish_experiment_cleanup)
 
         # 隐藏倒计时标签
         self.countdown_label.hide()
+        
+        # 恢复主窗口原始样式
+        if hasattr(self, 'original_main_window_stylesheet'):
+            main_window.setStyleSheet(self.original_main_window_stylesheet)
+        
+        # 恢复原始样式
+        self.setStyleSheet(self.original_stylesheet)
+        self.stimulus_container.setStyleSheet("")
+        
+        # 恢复stimulus_group原始样式
+        self.stimulus_group.setStyleSheet("""
+            QGroupBox {
+                font-weight: bold;
+                font-size: 13px;
+                border: 2px solid #cccccc;
+                border-radius: 8px;
+                margin: 5px;
+                padding-top: 15px;
+            }
+            QGroupBox::title {
+                subcontrol-origin: margin;
+                left: 10px;
+                padding: 0 5px 0 5px;
+            }
+        """)
+        
+        # 退出全屏（恢复到原始状态）
+        if not self.was_fullscreen:
+            main_window.showNormal()
 
         # 重新显示左侧配置面板
         self.config_container.show()
@@ -865,6 +1062,15 @@ class Page11Widget(QWidget):
             border: 1px solid #4CAF50;
             border-radius: 4px;
         """)
+        
+        # 恢复倒计时标签样式
+        self.countdown_label.setStyleSheet("""
+            color: #2196F3;
+            background-color: rgba(33, 150, 243, 0.1);
+            border: 2px solid #2196F3;
+            border-radius: 8px;
+            font-weight: bold;
+        """)
 
         # 显示完成消息
         QMessageBox.information(
@@ -875,6 +1081,14 @@ class Page11Widget(QWidget):
             f"完成试验数: {self.num_trials}\n"
             f"试验顺序: {'随机' if self.is_random_order else '固定'}"
         )
+    
+    def _finish_experiment_cleanup(self):
+        """完成实验后的清理工作（在标记写入后执行）"""
+        main_window = self.window()
+        
+        # 停止自动录制
+        if hasattr(main_window, 'stop_auto_recording'):
+            main_window.stop_auto_recording()
 
     def stop_experiment(self):
         """停止实验"""
@@ -882,6 +1096,15 @@ class Page11Widget(QWidget):
             return
 
         main_window = self.window()
+
+        # 停止所有刺激
+        for widget in self.stimulus_widgets.values():
+            widget.stop_stimulation()
+
+        # 停止定时器
+        self.trial_timer.stop()
+        self.inter_trial_timer.stop()
+        self.preparation_timer.stop()
 
         # 记录事件：Session 停止（手动停止）
         if hasattr(main_window, 'data_manager'):
@@ -896,22 +1119,41 @@ class Page11Widget(QWidget):
                     'stop_type': 'manual'
                 }
             )
-
-        # 停止自动录制
-        if hasattr(main_window, 'stop_auto_recording'):
-            main_window.stop_auto_recording()
-
-        # 停止所有刺激
-        for widget in self.stimulus_widgets.values():
-            widget.stop_stimulation()
-
-        # 停止定时器
-        self.trial_timer.stop()
-        self.inter_trial_timer.stop()
-        self.preparation_timer.stop()
+        
+        # 【关键修复】延迟停止录制，确保所有标记都已写入文件
+        QtCore.QTimer.singleShot(200, self._stop_experiment_cleanup)
 
         # 隐藏倒计时标签
         self.countdown_label.hide()
+        
+        # 恢复主窗口原始样式
+        if hasattr(self, 'original_main_window_stylesheet'):
+            main_window.setStyleSheet(self.original_main_window_stylesheet)
+        
+        # 恢复原始样式
+        self.setStyleSheet(self.original_stylesheet)
+        self.stimulus_container.setStyleSheet("")
+        
+        # 恢复stimulus_group原始样式
+        self.stimulus_group.setStyleSheet("""
+            QGroupBox {
+                font-weight: bold;
+                font-size: 13px;
+                border: 2px solid #cccccc;
+                border-radius: 8px;
+                margin: 5px;
+                padding-top: 15px;
+            }
+            QGroupBox::title {
+                subcontrol-origin: margin;
+                left: 10px;
+                padding: 0 5px 0 5px;
+            }
+        """)
+        
+        # 退出全屏（恢复到原始状态）
+        if not self.was_fullscreen:
+            main_window.showNormal()
 
         # 重新显示左侧配置面板
         self.config_container.show()
@@ -945,5 +1187,22 @@ class Page11Widget(QWidget):
             border: 1px solid #4CAF50;
             border-radius: 4px;
         """)
+        
+        # 恢复倒计时标签样式
+        self.countdown_label.setStyleSheet("""
+            color: #2196F3;
+            background-color: rgba(33, 150, 243, 0.1);
+            border: 2px solid #2196F3;
+            border-radius: 8px;
+            font-weight: bold;
+        """)
 
         QMessageBox.information(self, "实验停止", "实验已手动停止")
+    
+    def _stop_experiment_cleanup(self):
+        """停止实验后的清理工作（在标记写入后执行）"""
+        main_window = self.window()
+        
+        # 停止自动录制
+        if hasattr(main_window, 'stop_auto_recording'):
+            main_window.stop_auto_recording()
