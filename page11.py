@@ -4,6 +4,7 @@ import sys
 import os
 import random
 import time
+import math
 from datetime import datetime
 from PyQt6 import QtCore, QtGui, QtWidgets
 from PyQt6.QtWidgets import (
@@ -33,7 +34,9 @@ SSVEP_FREQUENCY_POSITIONS = {
 class VisualStimulusWidget(QWidget):
     """视觉刺激小部件，显示闪烁的方块
     
-    使用高精度定时器和时间戳校准，确保闪烁频率准确性
+    使用采样正弦编码方法（Sampled Sinusoidal Coding）实现SSVEP刺激
+    根据公式: stim(n, f, φ) = 1/2 * {1 + sin[2πf(n/R) + φ]}
+    其中 n 为帧序号，f 为刺激频率，R 为屏幕刷新率，φ 为相位
     """
 
     def __init__(self, frequency=6, position_label="", parent=None):
@@ -41,108 +44,116 @@ class VisualStimulusWidget(QWidget):
         self.frequency = frequency
         self.position_label = position_label
         self.is_active = False
-        self.current_state = False
         self.setMinimumSize(150, 150)
 
-        # 高精度定时器（Qt.TimerType.PreciseTimer）
-        self.flash_timer = QTimer()
-        self.flash_timer.setTimerType(QtCore.Qt.TimerType.PreciseTimer)
-        self.flash_timer.timeout.connect(self.toggle_state)
+        # 采样正弦编码参数
+        self.refresh_rate = 62.5  # 屏幕刷新率（Hz），根据实际显示器调整
+        self.frame_number = 0  # 当前帧序号
+        self.phase = 0.0  # 相位（弧度）
+        self.current_brightness = 0.0  # 当前亮度值 [0.0, 1.0]
         
-        # 时间戳校准相关
-        self.start_time = 0.0  # 刺激开始时间
-        self.expected_toggles = 0  # 期望的切换次数
-        self.actual_toggles = 0  # 实际切换次数
-        self.toggle_times = []  # 记录切换时间戳（用于分析）
-        
-        # 频率监控统计
+        # 统计信息
+        self.start_time = 0.0
         self.frame_count = 0
         self.last_stats_time = 0.0
 
     def set_frequency(self, frequency):
         """设置刺激频率"""
         self.frequency = frequency
+    
+    def set_refresh_rate(self, refresh_rate):
+        """设置屏幕刷新率"""
+        self.refresh_rate = refresh_rate
+    
+    def set_phase(self, phase):
+        """设置相位（度数）"""
+        self.phase = math.radians(phase)
 
     def start_stimulation(self):
         """开始刺激
         
-        使用高精度定时器，并记录开始时间用于后续校准
+        初始化状态，由外部主定时器驱动更新
         """
         if self.frequency > 0:
-            # 使用浮点数保持精度，由Qt内部处理
-            interval_ms = 1000.0 / (2.0 * self.frequency)
-            
-            # 记录开始时间和初始化计数器
-            self.start_time = time.perf_counter()
-            self.expected_toggles = 0
-            self.actual_toggles = 0
-            self.toggle_times = []
+            # 初始化（重置所有计数器）
+            self.frame_number = 0
             self.frame_count = 0
+            self.start_time = time.perf_counter()
             self.last_stats_time = self.start_time
-            
-            # 启动高精度定时器
-            self.flash_timer.start(int(interval_ms))
             self.is_active = True
-            self.current_state = False
+            self.current_brightness = 0.0
             self.update()
 
     def stop_stimulation(self):
         """停止刺激"""
-        self.flash_timer.stop()
         self.is_active = False
-        self.current_state = False
+        self.current_brightness = 0.0
         
-        # 输出频率统计信息（用于调试和验证）
-        if self.actual_toggles > 0 and len(self.toggle_times) > 1:
-            duration = self.toggle_times[-1] - self.toggle_times[0]
-            actual_freq = (self.actual_toggles / 2.0) / duration if duration > 0 else 0
-            print(f"[{self.position_label}] 设定频率: {self.frequency} Hz, "
-                  f"实际频率: {actual_freq:.3f} Hz, "
-                  f"切换次数: {self.actual_toggles}, "
+        # 输出统计信息（仅当刚结束一次完整的刺激时）
+        if self.frame_count > 0 and self.start_time > 0:
+            duration = time.perf_counter() - self.start_time
+            actual_fps = self.frame_count / duration if duration > 0 else 0
+            print(f"[{self.position_label}] 频率: {self.frequency} Hz, "
+                  f"刷新率: {self.refresh_rate} Hz, "
+                  f"实际帧率: {actual_fps:.2f} fps, "
+                  f"总帧数: {self.frame_count}, "
                   f"持续时间: {duration:.3f}s")
+            
+            # 重置统计信息，避免累积
+            self.frame_count = 0
+            self.start_time = 0.0
         
         self.update()  # 立即更新界面
 
-    def toggle_state(self):
-        """切换闪烁状态（带时间戳校准）"""
-        current_time = time.perf_counter()
-        
-        # 记录切换时间
-        self.toggle_times.append(current_time)
-        self.actual_toggles += 1
-        
-        # 计算期望的切换次数（基于精确时间）
-        elapsed = current_time - self.start_time
-        self.expected_toggles = int(elapsed * 2 * self.frequency)
-        
-        # 时间校准：如果实际切换落后于期望，跳过本次显示更新
-        # 这样可以让频率更接近目标值
-        if self.actual_toggles < self.expected_toggles - 1:
-            # 落后太多，不切换状态，等待追赶
+    def update_frame(self):
+        """更新帧（采样正弦编码方法）
+        # note: 采样正弦编码
+        使用公式: stim(n, f, φ) = 1/2 * {1 + sin[2πf(n/R) + φ]}
+        n: 帧序号, f: 刺激频率, R: 刷新率, φ: 相位
+        """
+        # 【关键】只有激活状态才更新
+        if not self.is_active:
             return
         
-        # 正常切换状态
-        self.current_state = not self.current_state
+        current_time = time.perf_counter()
+        
+        # 根据采样正弦编码公式计算当前帧亮度
+        # stim(n, f, φ) = 0.5 * (1 + sin(2π * f * (n/R) + φ))
+        n = self.frame_number
+        f = self.frequency
+        R = self.refresh_rate
+        phase = self.phase
+        
+        # 计算亮度值 [0.0, 1.0]
+        angle = 2 * math.pi * f * (n / R) + phase
+        self.current_brightness = 0.5 * (1.0 + math.sin(angle))
+        
+        # 更新计数器
+        self.frame_number += 1
         self.frame_count += 1
         
-        # 每秒输出一次统计信息（调试用）
-        if current_time - self.last_stats_time >= 1.0:
-            actual_freq = self.frame_count / (current_time - self.last_stats_time)
-            # print(f"[{self.position_label}] 瞬时频率: {actual_freq:.2f} Hz (目标: {self.frequency} Hz)")
-            self.frame_count = 0
-            self.last_stats_time = current_time
-        
+        # 触发重绘
         self.update()
 
     def paintEvent(self, event):
-        """绘制刺激方块"""
+        """绘制刺激方块（使用正弦调制的亮度）"""
         painter = QPainter(self)
-        if self.is_active and self.current_state:
-            # 亮状态 - 使用高对比度颜色
-            painter.fillRect(self.rect(), QColor(255, 0, 0))  # 红色
+        
+        if self.is_active:
+            # 根据当前亮度值计算颜色
+            # brightness范围 [0.0, 1.0]，映射到颜色值 [0, 255]
+            intensity = int(self.current_brightness * 255)
+            # note： 刺激颜色修改
+            # 使用红色通道作为刺激颜色（可以改为白色或其他颜色）
+            painter.fillRect(self.rect(), QColor(intensity, intensity, intensity))
+            # 其他颜色选项：
+            # 白色刺激: QColor(intensity, intensity, intensity)
+            # 绿色刺激: QColor(0, intensity, 0)
+            # 蓝色刺激: QColor(0, 0, intensity)
+            # 黄色刺激: QColor(intensity, intensity, 0)
         else:
-            # 暗状态
-            painter.fillRect(self.rect(), QColor(50, 50, 50))  # 深灰色
+            # 非激活状态 - 深灰色背景
+            painter.fillRect(self.rect(), QColor(0, 0, 0))
 
 
 class Page11Widget(QWidget):
@@ -167,6 +178,14 @@ class Page11Widget(QWidget):
         self.current_frequency_key = None  # 当前试验的频率键
         self.frequency_counts = {}  # 频率数量配置
         self.is_random_order = True  # 是否随机顺序
+        
+        # 相位和频率配置（字典：位置键 -> {'frequency': 频率值, 'phase': 相位值}）
+        self.position_configs = {
+            'top_left': {'frequency': 6, 'phase': 0},
+            'top_right': {'frequency': 8, 'phase': 0},
+            'bottom_left': {'frequency': 10, 'phase': 0},
+            'bottom_right': {'frequency': 12, 'phase': 0}
+        }
 
         # 定时器
         self.trial_timer = QTimer()
@@ -179,6 +198,16 @@ class Page11Widget(QWidget):
         self.preparation_timer = QTimer()
         self.preparation_timer.timeout.connect(self.update_preparation_countdown)
         self.preparation_countdown = 5  # 准备阶段倒计时（秒）
+        
+        # 主帧更新定时器（统一驱动所有刺激器）
+        self.master_frame_timer = QTimer()
+        self.master_frame_timer.setTimerType(QtCore.Qt.TimerType.PreciseTimer)
+        self.master_frame_timer.timeout.connect(self.update_all_stimuli)
+        self.master_timer_interval = 1000.0 / 62.5  # 62.5Hz（根据显示器实际刷新率调整）
+        
+        # 主定时器FPS统计
+        self.master_frame_count = 0
+        self.master_last_stats_time = 0.0
 
         # 使用水平分割器布局：左侧配置，右侧视觉刺激
         main_splitter = QtWidgets.QSplitter(QtCore.Qt.Orientation.Horizontal)
@@ -324,6 +353,97 @@ class Page11Widget(QWidget):
         frequency_group.setLayout(freq_main_layout)
         inner_layout.addWidget(frequency_group)
 
+        # ========== 频率相位配置区域 ==========
+        phase_group = QGroupBox("频率相位配置")
+        phase_note = QLabel("为每个刺激位置设置频率和相位（相位范围：0-360度）")
+        phase_note.setStyleSheet("color: #666; font-size: 10px;")
+        
+        phase_main_layout = QVBoxLayout()
+        phase_main_layout.addWidget(phase_note)
+        
+        phase_grid = QGridLayout()
+        phase_grid.setColumnStretch(1, 1)
+        phase_grid.setColumnStretch(3, 1)
+        
+        # 位置标签映射
+        position_labels = {
+            'top_left': '左上角',
+            'top_right': '右上角',
+            'bottom_left': '左下角',
+            'bottom_right': '右下角'
+        }
+        
+        # 为每个位置创建频率和相位配置
+        self.position_frequency_spins = {}
+        self.position_phase_spins = {}
+        
+        row = 0
+        for pos_key, label in position_labels.items():
+            # 位置标签
+            pos_label = QLabel(f"{label}:")
+            pos_label.setStyleSheet("font-weight: bold;")
+            phase_grid.addWidget(pos_label, row, 0, 1, 4)
+            row += 1
+            
+            # 频率配置
+            freq_label = QLabel("  频率:")
+            freq_spin = QDoubleSpinBox()
+            freq_spin.setRange(0.1, 100.0)
+            freq_spin.setDecimals(1)
+            freq_spin.setSingleStep(0.5)
+            freq_spin.setValue(self.position_configs[pos_key]['frequency'])
+            freq_spin.setSuffix(" Hz")
+            freq_spin.setMinimumWidth(80)
+            
+            phase_grid.addWidget(freq_label, row, 0)
+            phase_grid.addWidget(freq_spin, row, 1)
+            
+            self.position_frequency_spins[pos_key] = freq_spin
+            
+            # 相位配置
+            phase_label = QLabel("  相位:")
+            phase_spin = QSpinBox()
+            phase_spin.setRange(0, 360)
+            phase_spin.setSingleStep(15)
+            phase_spin.setValue(self.position_configs[pos_key]['phase'])
+            phase_spin.setSuffix(" °")
+            phase_spin.setMinimumWidth(80)
+            
+            phase_grid.addWidget(phase_label, row, 2)
+            phase_grid.addWidget(phase_spin, row, 3)
+            
+            self.position_phase_spins[pos_key] = phase_spin
+            
+            row += 1
+        
+        phase_main_layout.addLayout(phase_grid)
+        
+        # 添加保存配置按钮
+        save_config_btn = QPushButton("💾 保存配置")
+        save_config_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #2196F3;
+                color: white;
+                border: none;
+                padding: 8px 16px;
+                font-size: 12px;
+                font-weight: bold;
+                border-radius: 4px;
+                margin-top: 10px;
+            }
+            QPushButton:hover {
+                background-color: #1976D2;
+            }
+            QPushButton:pressed {
+                background-color: #0D47A1;
+            }
+        """)
+        save_config_btn.clicked.connect(self.save_configuration)
+        phase_main_layout.addWidget(save_config_btn)
+        
+        phase_group.setLayout(phase_main_layout)
+        inner_layout.addWidget(phase_group)
+
         # 添加伸缩因子，让配置区域紧凑排列
         inner_layout.addStretch()
 
@@ -400,8 +520,12 @@ class Page11Widget(QWidget):
         self.stimulus_grid.setSpacing(20)  # 增加间距
         self.stimulus_widgets = {}
 
-        # 行0，列0：左上角 - 6Hz
-        self.top_left_stimulus = VisualStimulusWidget(frequency=6, position_label="左上")
+        # 行0，列0：左上角
+        self.top_left_stimulus = VisualStimulusWidget(
+            frequency=self.position_configs['top_left']['frequency'],
+            position_label="左上"
+        )
+        self.top_left_stimulus.set_phase(self.position_configs['top_left']['phase'])
         self.top_left_stimulus.setMinimumSize(500, 300)
         self.top_left_stimulus.setSizePolicy(
             QtWidgets.QSizePolicy.Policy.Fixed,
@@ -417,8 +541,12 @@ class Page11Widget(QWidget):
         self.stimulus_grid.addWidget(self.top_left_stimulus, 0, 0)
         self.stimulus_widgets['top_left'] = self.top_left_stimulus
 
-        # 行0，列1：右上角 - 8Hz
-        self.top_right_stimulus = VisualStimulusWidget(frequency=8, position_label="右上")
+        # 行0，列1：右上角
+        self.top_right_stimulus = VisualStimulusWidget(
+            frequency=self.position_configs['top_right']['frequency'],
+            position_label="右上"
+        )
+        self.top_right_stimulus.set_phase(self.position_configs['top_right']['phase'])
         self.top_right_stimulus.setMinimumSize(500, 300)
         self.top_right_stimulus.setSizePolicy(
             QtWidgets.QSizePolicy.Policy.Fixed,
@@ -434,8 +562,12 @@ class Page11Widget(QWidget):
         self.stimulus_grid.addWidget(self.top_right_stimulus, 0, 1)
         self.stimulus_widgets['top_right'] = self.top_right_stimulus
 
-        # 行1，列0：左下角 - 10Hz
-        self.bottom_left_stimulus = VisualStimulusWidget(frequency=10, position_label="左下")
+        # 行1，列0：左下角
+        self.bottom_left_stimulus = VisualStimulusWidget(
+            frequency=self.position_configs['bottom_left']['frequency'],
+            position_label="左下"
+        )
+        self.bottom_left_stimulus.set_phase(self.position_configs['bottom_left']['phase'])
         self.bottom_left_stimulus.setMinimumSize(500, 300)
         self.bottom_left_stimulus.setSizePolicy(
             QtWidgets.QSizePolicy.Policy.Fixed,
@@ -451,8 +583,12 @@ class Page11Widget(QWidget):
         self.stimulus_grid.addWidget(self.bottom_left_stimulus, 1, 0)
         self.stimulus_widgets['bottom_left'] = self.bottom_left_stimulus
 
-        # 行1，列1：右下角 - 12Hz
-        self.bottom_right_stimulus = VisualStimulusWidget(frequency=12, position_label="右下")
+        # 行1，列1：右下角
+        self.bottom_right_stimulus = VisualStimulusWidget(
+            frequency=self.position_configs['bottom_right']['frequency'],
+            position_label="右下"
+        )
+        self.bottom_right_stimulus.set_phase(self.position_configs['bottom_right']['phase'])
         self.bottom_right_stimulus.setMinimumSize(500, 300)
         self.bottom_right_stimulus.setSizePolicy(
             QtWidgets.QSizePolicy.Policy.Fixed,
@@ -618,11 +754,170 @@ class Page11Widget(QWidget):
         # 保存原始样式和窗口状态
         self.original_stylesheet = self.styleSheet()
         self.was_fullscreen = False
+        
+        # 首次检测显示器刷新率（窗口可能还未显示）
+        self.detect_screen_refresh_rate()
+        
+        # 加载保存的配置
+        self.load_configuration()
+    
+    def showEvent(self, event):
+        """窗口显示事件 - 重新检测刷新率（此时窗口已分配到具体显示器）"""
+        super().showEvent(event)
+        # 延迟检测，确保窗口完全显示
+        QtCore.QTimer.singleShot(100, self.detect_screen_refresh_rate)
 
     def update_total_trials(self):
         """更新试验总数显示"""
         total = sum(spin.value() for spin in self.frequency_spin_boxes.values())
         self.total_trials_label.setText(f"总计: {total} 个试验")
+    
+    def detect_screen_refresh_rate(self):
+        """检测显示器真实刷新率（检测窗口所在的显示器）"""
+        # note: 刷新率检测
+        try:
+            # 获取窗口所在的屏幕（而不是主屏幕）
+            screen = self.screen()
+            if screen is None:
+                # 如果窗口还没显示，使用主屏幕
+                screen = QApplication.primaryScreen()
+                print("[系统检测] 窗口未显示，使用主显示器")
+            
+            if screen:
+                refresh_rate = screen.refreshRate()
+                screen_name = screen.name() if hasattr(screen, 'name') else "未知"
+                screen_geometry = screen.geometry()
+                
+                print(f"[系统检测] 显示器: {screen_name}")
+                print(f"[系统检测] 分辨率: {screen_geometry.width()}x{screen_geometry.height()}")
+                print(f"[系统检测] 刷新率: {refresh_rate} Hz")
+                
+                # note: 更新刷新率到刺激器和主定时器
+                # 更新所有刺激器的刷新率
+                for widget in self.stimulus_widgets.values():
+                    widget.set_refresh_rate(refresh_rate)
+                
+                # note:更新主定时器间隔
+                self.master_timer_interval = 1000.0 / refresh_rate
+                print(f"[系统配置] 主定时器间隔: {self.master_timer_interval:.2f} ms")
+            else:
+                print("[警告] 无法检测显示器刷新率，使用默认60Hz")
+        except Exception as e:
+            print(f"[错误] 检测刷新率失败: {e}，使用默认60Hz")
+    
+    def update_all_stimuli(self):
+        """主定时器回调：更新所有激活的刺激器"""
+        current_time = time.perf_counter()
+        
+        # 统计主定时器FPS
+        if self.master_last_stats_time == 0.0:
+            self.master_last_stats_time = current_time
+        
+        self.master_frame_count += 1
+        
+        if current_time - self.master_last_stats_time >= 1.0:
+            master_fps = self.master_frame_count / (current_time - self.master_last_stats_time)
+            print(f"[主定时器] 实际FPS: {master_fps:.2f}")
+            self.master_frame_count = 0
+            self.master_last_stats_time = current_time
+        
+        # 更新所有激活的刺激器
+        for widget in self.stimulus_widgets.values():
+            if widget.is_active:
+                widget.update_frame()
+    
+    def save_configuration(self):
+        """保存当前配置到文件"""
+        try:
+            import json
+            
+            # 读取当前配置
+            config = {
+                'trial_duration': self.duration_spin.value(),
+                'inter_trial_interval': self.interval_spin.value(),
+                'trial_order': self.trial_order_combo.currentIndex(),
+                'frequency_counts': {},
+                'position_configs': {}
+            }
+            
+            # 保存频率数量配置
+            for freq_key, spin in self.frequency_spin_boxes.items():
+                config['frequency_counts'][freq_key] = spin.value()
+            
+            # 保存频率相位配置
+            for pos_key in self.position_configs.keys():
+                config['position_configs'][pos_key] = {
+                    'frequency': self.position_frequency_spins[pos_key].value(),
+                    'phase': self.position_phase_spins[pos_key].value()
+                }
+            
+            # 确保配置目录存在
+            config_dir = 'config'
+            if not os.path.exists(config_dir):
+                os.makedirs(config_dir)
+            
+            # 保存到文件
+            config_file = os.path.join(config_dir, 'ssvep_config.json')
+            with open(config_file, 'w', encoding='utf-8') as f:
+                json.dump(config, f, indent=4, ensure_ascii=False)
+            
+            QMessageBox.information(
+                self,
+                "保存成功",
+                f"配置已保存到:\n{os.path.abspath(config_file)}"
+            )
+        
+        except Exception as e:
+            QMessageBox.warning(
+                self,
+                "保存失败",
+                f"保存配置时出错:\n{str(e)}"
+            )
+    
+    def load_configuration(self):
+        """从文件加载配置"""
+        try:
+            import json
+            
+            config_file = 'config/ssvep_config.json'
+            if not os.path.exists(config_file):
+                return  # 文件不存在，使用默认配置
+            
+            with open(config_file, 'r', encoding='utf-8') as f:
+                config = json.load(f)
+            
+            # 应用基本设置
+            if 'trial_duration' in config:
+                self.duration_spin.setValue(config['trial_duration'])
+            if 'inter_trial_interval' in config:
+                self.interval_spin.setValue(config['inter_trial_interval'])
+            if 'trial_order' in config:
+                self.trial_order_combo.setCurrentIndex(config['trial_order'])
+            
+            # 应用频率数量配置
+            if 'frequency_counts' in config:
+                for freq_key, count in config['frequency_counts'].items():
+                    if freq_key in self.frequency_spin_boxes:
+                        self.frequency_spin_boxes[freq_key].setValue(count)
+            
+            # 应用频率相位配置
+            if 'position_configs' in config:
+                for pos_key, pos_config in config['position_configs'].items():
+                    if pos_key in self.position_frequency_spins:
+                        if 'frequency' in pos_config:
+                            self.position_frequency_spins[pos_key].setValue(pos_config['frequency'])
+                        if 'phase' in pos_config:
+                            self.position_phase_spins[pos_key].setValue(pos_config['phase'])
+                        
+                        # 更新内部配置
+                        self.position_configs[pos_key]['frequency'] = pos_config.get('frequency', 6)
+                        self.position_configs[pos_key]['phase'] = pos_config.get('phase', 0)
+            
+            print(f"已加载配置: {config_file}")
+        
+        except Exception as e:
+            print(f"加载配置失败: {str(e)}")
+            # 加载失败时使用默认配置，不显示错误提示
 
     def _get_default_storage_path(self):
         """获取默认存储路径"""
@@ -800,6 +1095,18 @@ class Page11Widget(QWidget):
         if len(self.frequency_counts) == 0:
             QMessageBox.warning(self, "警告", "请至少配置一个频率的试验数量！")
             return
+        
+        # 读取并应用频率相位配置
+        for pos_key in self.position_configs.keys():
+            freq = self.position_frequency_spins[pos_key].value()
+            phase = self.position_phase_spins[pos_key].value()
+            self.position_configs[pos_key]['frequency'] = freq
+            self.position_configs[pos_key]['phase'] = phase
+            
+            # 应用到刺激器
+            widget = self.stimulus_widgets[pos_key]
+            widget.set_frequency(freq)
+            widget.set_phase(phase)
 
         # 获取其他参数
         self.trial_duration = self.duration_spin.value()
@@ -810,10 +1117,17 @@ class Page11Widget(QWidget):
         self.trial_timer.stop()
         self.inter_trial_timer.stop()
         self.preparation_timer.stop()
+        self.master_frame_timer.stop()
 
         # 停止所有刺激
         for widget in self.stimulus_widgets.values():
             widget.stop_stimulation()
+        
+        # 启动主帧更新定时器
+        self.master_frame_count = 0
+        self.master_last_stats_time = 0.0
+        # note: 启动主帧更新定时器
+        self.master_frame_timer.start(int(self.master_timer_interval))
 
         # 生成试验序列
         self._generate_trial_sequence()
@@ -846,7 +1160,8 @@ class Page11Widget(QWidget):
                     'trial_duration': self.trial_duration,
                     'inter_trial_interval': self.inter_trial_interval,
                     'trial_order': '随机' if self.is_random_order else '固定',
-                    'frequency_counts': self.frequency_counts
+                    'frequency_counts': self.frequency_counts,
+                    'position_configs': self.position_configs  # 记录频率相位配置
                 }
             )
 
@@ -896,13 +1211,19 @@ class Page11Widget(QWidget):
                     'frequency': freq_value,
                     'frequency_key': self.current_frequency_key,
                     'position': position_key,
-                    'trial_duration': self.trial_duration
+                    'trial_duration': self.trial_duration,
+                    'configured_frequency': self.position_configs[position_key]['frequency'],
+                    'configured_phase': self.position_configs[position_key]['phase']
                 }
             )
 
         # 启动对应位置的刺激器
         self.current_stimulus_widget = self.stimulus_widgets[position_key]
-        self.current_stimulus_widget.set_frequency(freq_value)
+        # 使用配置的频率和相位，而不是固定映射的频率
+        configured_freq = self.position_configs[position_key]['frequency']
+        configured_phase = self.position_configs[position_key]['phase']
+        self.current_stimulus_widget.set_frequency(configured_freq)
+        self.current_stimulus_widget.set_phase(configured_phase)
         self.current_stimulus_widget.start_stimulation()
 
         # 更新UI（黑色背景模式）
@@ -981,6 +1302,7 @@ class Page11Widget(QWidget):
         self.trial_timer.stop()
         self.inter_trial_timer.stop()
         self.preparation_timer.stop()
+        self.master_frame_timer.stop()
 
         # 记录事件：Session 结束
         if hasattr(main_window, 'data_manager'):
@@ -1105,6 +1427,7 @@ class Page11Widget(QWidget):
         self.trial_timer.stop()
         self.inter_trial_timer.stop()
         self.preparation_timer.stop()
+        self.master_frame_timer.stop()
 
         # 记录事件：Session 停止（手动停止）
         if hasattr(main_window, 'data_manager'):
