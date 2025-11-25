@@ -44,6 +44,9 @@ class VisualStimulusWidget(QWidget):
         self.frequency = frequency
         self.position_label = position_label
         self.is_active = False
+        # 注视点显示标志
+        self.show_fixation_flag = False
+        self.fixation_size = 24  # 注视点十字大小（像素）
         self.setMinimumSize(150, 150)
 
         # 采样正弦编码参数
@@ -83,6 +86,20 @@ class VisualStimulusWidget(QWidget):
             self.is_active = True
             self.current_brightness = 0.0
             self.update()
+
+    def show_fixation(self, duration_ms: int = 500):
+        """在刺激中心显示注视十字，持续 duration_ms 毫秒。"""
+        # 设置标志并触发重绘
+        self.show_fixation_flag = True
+        self.update()
+
+        # 在指定时间后隐藏注视点
+        QtCore.QTimer.singleShot(int(duration_ms), self.hide_fixation)
+
+    def hide_fixation(self):
+        """隐藏注视点并重绘。"""
+        self.show_fixation_flag = False
+        self.update()
 
     def stop_stimulation(self):
         """停止刺激"""
@@ -139,6 +156,28 @@ class VisualStimulusWidget(QWidget):
         """绘制刺激方块（使用正弦调制的亮度）"""
         painter = QPainter(self)
         
+        # 如果处于注视点显示状态，则优先绘制白色十字
+        if self.show_fixation_flag:
+            # 背景设为黑色
+            painter.fillRect(self.rect(), QColor(0, 0, 0))
+            pen = painter.pen()
+            pen.setColor(QColor(255, 255, 255))
+            pen.setWidth(6)
+            painter.setPen(pen)
+
+            # 中心坐标
+            w = self.width()
+            h = self.height()
+            cx = w // 2
+            cy = h // 2
+            s = max(8, int(self.fixation_size))
+
+            # 绘制垂直线
+            painter.drawLine(cx, cy - s, cx, cy + s)
+            # 绘制水平线
+            painter.drawLine(cx - s, cy, cx + s, cy)
+            return
+
         if self.is_active:
             # 根据当前亮度值计算颜色
             # brightness范围 [0.0, 1.0]，映射到颜色值 [0, 255]
@@ -1224,25 +1263,46 @@ class Page11Widget(QWidget):
         configured_phase = self.position_configs[position_key]['phase']
         self.current_stimulus_widget.set_frequency(configured_freq)
         self.current_stimulus_widget.set_phase(configured_phase)
-        self.current_stimulus_widget.start_stimulation()
-
-        # 更新UI（黑色背景模式）
-        freq_text = f"{freq_value} Hz"
-        self.status_label.setText(f"试验 {self.current_trial + 1}: {freq_text}")
+        # 先显示注视点（白色十字）0.5秒，再启动刺激与计时
+        # 在注视点期间显示提示
+        self.status_label.setText("注视十字（准备）...")
         self.status_label.setStyleSheet("""
             font-size: 16px; 
             padding: 1px; 
-            background-color: rgba(76, 175, 80, 0.3); 
-            border: 2px solid #4CAF50; 
+            background-color: rgba(33, 150, 243, 0.3); 
+            border: 2px solid #2196F3; 
             border-radius: 5px; 
             font-weight: bold;
             color: #ffffff;
         """)
-        # note ： 字体显示不全 padding调整为1px
-        self.progress_label.setText(f"试验进度: {self.current_trial + 1} / {self.num_trials}")
 
-        # 启动试验定时器
-        self.trial_timer.start(int(self.trial_duration * 1000))
+        # 显示注视点 500ms
+        self.current_stimulus_widget.show_fixation(500)
+
+        # 延迟开始刺激的回调
+        def _start_stim(widget=self.current_stimulus_widget, fv=freq_value):
+            # 开始刺激
+            widget.start_stimulation()
+
+            # 更新UI为试验进行中
+            freq_text = f"{fv} Hz"
+            self.status_label.setText(f"试验 {self.current_trial + 1}: {freq_text}")
+            self.status_label.setStyleSheet("""
+                font-size: 16px; 
+                padding: 1px; 
+                background-color: rgba(76, 175, 80, 0.3); 
+                border: 2px solid #4CAF50; 
+                border-radius: 5px; 
+                font-weight: bold;
+                color: #ffffff;
+            """)
+            # note ： 字体显示不全 padding调整为1px
+            self.progress_label.setText(f"试验进度: {self.current_trial + 1} / {self.num_trials}")
+
+            # 启动试验定时器
+            self.trial_timer.start(int(self.trial_duration * 1000))
+
+        QtCore.QTimer.singleShot(500, _start_stim)
 
     def end_trial(self):
         """结束当前试验"""
