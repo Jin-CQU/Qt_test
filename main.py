@@ -11,7 +11,7 @@ from datetime import datetime
 
 from PyQt6 import QtCore, QtGui, QtWidgets
 from PyQt6.QtWidgets import QApplication, QMainWindow
-from PyQt6.QtCore import QTimer
+from PyQt6.QtCore import QTimer, QThread, pyqtSlot, QMetaObject, Qt
 
 from page1 import Page1Widget
 from page2 import Page2Widget
@@ -42,6 +42,12 @@ class Ui_MainWindow(QMainWindow):
 
         # 然后设置UI
         self.setupUi(self)
+        
+        # 连接 Page11 信号 (解耦的关键!)
+        if hasattr(self, 'page_11'):
+            self.page_11.request_record.connect(self.handle_record_request)
+            self.page_11.send_marker.connect(self.data_manager.handle_event_marker)
+            self.page_11.update_context.connect(self.data_manager.update_experiment_context)
 
     def init_data_system(self):
         """初始化数据接收和管理系统"""
@@ -62,6 +68,16 @@ class Ui_MainWindow(QMainWindow):
 
         # 创建数据管理器
         self.data_manager = DataManager()
+        
+        # 创建独立线程
+        self.data_thread = QThread()
+        self.data_manager.moveToThread(self.data_thread)
+        
+        # 线程生命周期管理
+        self.data_thread.finished.connect(self.data_thread.deleteLater)
+        
+        # 启动线程
+        self.data_thread.start()
 
         # 设置信号槽连接
         self.setup_data_connections()
@@ -93,10 +109,16 @@ class Ui_MainWindow(QMainWindow):
     def setup_data_connections(self):
         """设置数据系统的信号槽连接"""
         # UDP接收器信号连接
+        # 1. 数据流: UDP -> DataManager (自动使用 QueuedConnection，因为 DataManager 在子线程)
+        self.udp_receiver.data_received.connect(self.data_manager.write_data_packet)
+        # 2. 数据流: UDP -> UI (用于波形显示)
         self.udp_receiver.data_received.connect(self.on_data_received)
+        
         self.udp_receiver.status_changed.connect(self.on_status_changed)
         self.udp_receiver.error_occurred.connect(self.on_error_occurred)
         self.udp_receiver.sync_established.connect(self.on_sync_established)
+        # 将同步偏移量传递给 DataManager
+        self.udp_receiver.sync_established.connect(self.data_manager.set_sync_offset)
 
         # 数据管理器信号连接
         self.data_manager.recording_started.connect(self.on_recording_started)
@@ -116,11 +138,11 @@ class Ui_MainWindow(QMainWindow):
             queue_size = len(self._data_update_queue) if hasattr(self, '_data_update_queue') else 0
             print(f"[Main] 已接收 {self._received_packet_count} 个packet, 当前队列: {queue_size}")
         
-        # 存储数据（异步，避免阻塞）
-        try:
-            self.data_manager.write_data_packet(packet)
-        except Exception as e:
-            print(f"数据存储错误: {e}")
+        # 存储数据已通过信号直接连接到 DataManager 线程，此处不再调用
+        # try:
+        #     self.data_manager.write_data_packet(packet)
+        # except Exception as e:
+        #     print(f"数据存储错误: {e}")
 
         # 更新Page9的波形显示（批量更新，避免频繁UI更新）
         if hasattr(self, 'page_9'):
@@ -267,6 +289,42 @@ class Ui_MainWindow(QMainWindow):
             print(f"[自动录制] 已停止录制，共记录 {status['total_packets']} 个数据包")
 
       
+    def handle_record_request(self, start: bool, params: dict):
+        """主线程处理录制请求，转发给子线程"""
+        if start:
+            # 优先使用参数中的存储路径，否则使用默认路径
+            storage_path = params.get('storage_path')
+            if storage_path and os.path.isdir(storage_path):
+                save_dir = storage_path
+            else:
+                save_dir = os.path.join(os.getcwd(), "data")
+                
+            prefix = f"{params.get('type', 'exp')}_{params.get('participant', 'test')}"
+            
+            # 更新 DataManager 配置
+            # self.data_manager.update_experiment_context({"config": params})
+            QtCore.QMetaObject.invokeMethod(
+                self.data_manager,
+                "update_experiment_context",
+                QtCore.Qt.ConnectionType.QueuedConnection,
+                QtCore.Q_ARG(dict, {"config": params})
+            )
+            
+            # 调用子线程的 slot (Qt 自动处理跨线程调用)
+            QtCore.QMetaObject.invokeMethod(
+                self.data_manager, 
+                "start_recording", 
+                QtCore.Qt.ConnectionType.QueuedConnection,
+                QtCore.Q_ARG(str, save_dir),
+                QtCore.Q_ARG(str, prefix)
+            )
+        else:
+            QtCore.QMetaObject.invokeMethod(
+                self.data_manager, 
+                "stop_recording", 
+                QtCore.Qt.ConnectionType.QueuedConnection
+            )
+
     def closeEvent(self, event):
         """窗口关闭时的清理工作"""
         # 停止UDP接收器
@@ -275,7 +333,17 @@ class Ui_MainWindow(QMainWindow):
 
         # 停止数据记录
         if hasattr(self, 'data_manager'):
-            self.data_manager.stop_recording()
+            # self.data_manager.stop_recording() # Direct call is unsafe if thread is running
+            QtCore.QMetaObject.invokeMethod(
+                self.data_manager, 
+                "stop_recording", 
+                QtCore.Qt.ConnectionType.QueuedConnection
+            )
+
+        # 停止数据线程
+        if hasattr(self, 'data_thread') and self.data_thread.isRunning():
+            self.data_thread.quit()
+            self.data_thread.wait()
 
         # 清理Page9资源
         if hasattr(self, 'page_9'):

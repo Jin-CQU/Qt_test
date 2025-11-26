@@ -31,9 +31,15 @@ SSVEP_FREQUENCY_POSITIONS = {
     'freq_12': 'bottom_right',
 }
 
-class VisualStimulusWidget(QWidget):
-    """视觉刺激小部件，显示闪烁的方块
+from PyQt6.QtOpenGLWidgets import QOpenGLWidget
+
+# Gamma值，通常显示器为2.2
+GAMMA_VALUE = 2.2
+
+class VisualStimulusWidget(QOpenGLWidget):
+    """视觉刺激小部件，显示闪烁的方块 (高精度 VSync 版本)
     
+    使用 QOpenGLWidget 实现垂直同步，确保每一帧都与显示器刷新率同步。
     使用采样正弦编码方法（Sampled Sinusoidal Coding）实现SSVEP刺激
     根据公式: stim(n, f, φ) = 1/2 * {1 + sin[2πf(n/R) + φ]}
     其中 n 为帧序号，f 为刺激频率，R 为屏幕刷新率，φ 为相位
@@ -50,7 +56,7 @@ class VisualStimulusWidget(QWidget):
         self.setMinimumSize(150, 150)
 
         # 采样正弦编码参数
-        self.refresh_rate = 62.5  # 屏幕刷新率（Hz），根据实际显示器调整
+        self.refresh_rate = 60.0  # 默认屏幕刷新率（Hz），会被自动检测覆盖
         self.frame_number = 0  # 当前帧序号
         self.phase = 0.0  # 相位（弧度）
         self.current_brightness = 0.0  # 当前亮度值 [0.0, 1.0]
@@ -73,10 +79,7 @@ class VisualStimulusWidget(QWidget):
         self.phase = math.radians(phase)
 
     def start_stimulation(self):
-        """开始刺激
-        
-        初始化状态，由外部主定时器驱动更新
-        """
+        """开始刺激"""
         if self.frequency > 0:
             # 初始化（重置所有计数器）
             self.frame_number = 0
@@ -85,7 +88,7 @@ class VisualStimulusWidget(QWidget):
             self.last_stats_time = self.start_time
             self.is_active = True
             self.current_brightness = 0.0
-            self.update()
+            self.update() # 触发重绘循环
 
     def show_fixation(self, duration_ms: int = 500):
         """在刺激中心显示注视十字，持续 duration_ms 毫秒。"""
@@ -120,43 +123,18 @@ class VisualStimulusWidget(QWidget):
             self.frame_count = 0
             self.start_time = 0.0
         
-        self.update()  # 立即更新界面
+        self.update()  # 立即更新界面以清除刺激
 
-    def update_frame(self):
-        """更新帧（采样正弦编码方法）
-        # note: 采样正弦编码
-        使用公式: stim(n, f, φ) = 1/2 * {1 + sin[2πf(n/R) + φ]}
-        n: 帧序号, f: 刺激频率, R: 刷新率, φ: 相位
+    def paintGL(self):
+        """绘制刺激方块（使用正弦调制的亮度）
+        
+        在 QOpenGLWidget 中，paintGL 会在 update() 请求后被调用。
+        由于 QOpenGLWidget 默认开启垂直同步，连续调用 update() 可以实现
+        与显示器刷新率同步的动画循环。
         """
-        # 【关键】只有激活状态才更新
-        if not self.is_active:
-            return
-        
-        current_time = time.perf_counter()
-        
-        # 根据采样正弦编码公式计算当前帧亮度
-        # stim(n, f, φ) = 0.5 * (1 + sin(2π * f * (n/R) + φ))
-        n = self.frame_number
-        f = self.frequency
-        R = self.refresh_rate
-        phase = self.phase
-        
-        # 计算亮度值 [0.0, 1.0]
-        angle = 2 * math.pi * f * (n / R) + phase
-        self.current_brightness = 0.5 * (1.0 + math.sin(angle))
-        
-        # 更新计数器
-        self.frame_number += 1
-        self.frame_count += 1
-        
-        # 触发重绘
-        self.update()
-
-    def paintEvent(self, event):
-        """绘制刺激方块（使用正弦调制的亮度）"""
         painter = QPainter(self)
         
-        # 如果处于注视点显示状态，则优先绘制白色十字
+        # 1. 优先处理注视点
         if self.show_fixation_flag:
             # 背景设为黑色
             painter.fillRect(self.rect(), QColor(0, 0, 0))
@@ -178,24 +156,43 @@ class VisualStimulusWidget(QWidget):
             painter.drawLine(cx - s, cy, cx + s, cy)
             return
 
+        # 2. 处理刺激绘制
         if self.is_active:
-            # 根据当前亮度值计算颜色
-            # brightness范围 [0.0, 1.0]，映射到颜色值 [0, 255]
-            intensity = int(self.current_brightness * 255)
-            # note： 刺激颜色修改
+            # 计算精确的物理时间
+            t = time.perf_counter() - self.start_time
+            
+            # 标准正弦波: 0.5 * (1 + sin(wt + phi)) -> 范围 [0, 1]
+            # 线性空间亮度
+            val_linear = 0.5 * (1.0 + math.sin(2 * math.pi * self.frequency * t + self.phase))
+            
+            # Gamma 校正: linear -> sRGB (Monitor)
+            # 物理亮度 L = voltage ^ gamma
+            # 我们需要 voltage = L ^ (1/gamma)
+            val_corrected = val_linear ** (1.0 / GAMMA_VALUE)
+            
+            # 映射到 0-255
+            intensity = int(val_corrected * 255)
+            intensity = max(0, min(255, intensity)) # Clamp
+            
             # 使用红色通道作为刺激颜色（可以改为白色或其他颜色）
             painter.fillRect(self.rect(), QColor(intensity, intensity, intensity))
-            # 其他颜色选项：
-            # 白色刺激: QColor(intensity, intensity, intensity)
-            # 绿色刺激: QColor(0, intensity, 0)
-            # 蓝色刺激: QColor(0, 0, intensity)
-            # 黄色刺激: QColor(intensity, intensity, 0)
+            
+            # 更新计数器
+            self.frame_count += 1
+            
+            # 关键：请求下一帧，OpenGLWidget 会自动等待 VSync
+            self.update()
         else:
-            # 非激活状态 - 深灰色背景
+            # 非激活状态 - 黑色背景
             painter.fillRect(self.rect(), QColor(0, 0, 0))
 
 
 class Page11Widget(QWidget):
+    # 定义对外信号，彻底解耦
+    request_record = QtCore.pyqtSignal(bool, dict) 
+    send_marker = QtCore.pyqtSignal(str, dict)
+    update_context = QtCore.pyqtSignal(dict)
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("SSVEP实验")
@@ -239,10 +236,10 @@ class Page11Widget(QWidget):
         self.preparation_countdown = 5  # 准备阶段倒计时（秒）
         
         # 主帧更新定时器（统一驱动所有刺激器）
-        self.master_frame_timer = QTimer()
-        self.master_frame_timer.setTimerType(QtCore.Qt.TimerType.PreciseTimer)
-        self.master_frame_timer.timeout.connect(self.update_all_stimuli)
-        self.master_timer_interval = 1000.0 / 62.5  # 62.5Hz（根据显示器实际刷新率调整）
+        # self.master_frame_timer = QTimer()
+        # self.master_frame_timer.setTimerType(QtCore.Qt.TimerType.PreciseTimer)
+        # self.master_frame_timer.timeout.connect(self.update_all_stimuli)
+        # self.master_timer_interval = 1000.0 / 62.5  # 62.5Hz（根据显示器实际刷新率调整）
         
         # 主定时器FPS统计
         self.master_frame_count = 0
@@ -837,8 +834,8 @@ class Page11Widget(QWidget):
                     widget.set_refresh_rate(refresh_rate)
                 
                 # note:更新主定时器间隔
-                self.master_timer_interval = 1000.0 / refresh_rate
-                print(f"[系统配置] 主定时器间隔: {self.master_timer_interval:.2f} ms")
+                # self.master_timer_interval = 1000.0 / refresh_rate
+                # print(f"[系统配置] 主定时器间隔: {self.master_timer_interval:.2f} ms")
             else:
                 print("[警告] 无法检测显示器刷新率，使用默认60Hz")
         except Exception as e:
@@ -846,24 +843,25 @@ class Page11Widget(QWidget):
     
     def update_all_stimuli(self):
         """主定时器回调：更新所有激活的刺激器"""
-        current_time = time.perf_counter()
+        pass
+        # current_time = time.perf_counter()
         
-        # 统计主定时器FPS
-        if self.master_last_stats_time == 0.0:
-            self.master_last_stats_time = current_time
+        # # 统计主定时器FPS
+        # if self.master_last_stats_time == 0.0:
+        #     self.master_last_stats_time = current_time
         
-        self.master_frame_count += 1
+        # self.master_frame_count += 1
         
-        if current_time - self.master_last_stats_time >= 1.0:
-            master_fps = self.master_frame_count / (current_time - self.master_last_stats_time)
-            print(f"[主定时器] 实际FPS: {master_fps:.2f}")
-            self.master_frame_count = 0
-            self.master_last_stats_time = current_time
+        # if current_time - self.master_last_stats_time >= 1.0:
+        #     master_fps = self.master_frame_count / (current_time - self.master_last_stats_time)
+        #     print(f"[主定时器] 实际FPS: {master_fps:.2f}")
+        #     self.master_frame_count = 0
+        #     self.master_last_stats_time = current_time
         
-        # 更新所有激活的刺激器
-        for widget in self.stimulus_widgets.values():
-            if widget.is_active:
-                widget.update_frame()
+        # # 更新所有激活的刺激器
+        # for widget in self.stimulus_widgets.values():
+        #     if widget.is_active:
+        #         widget.update_frame()
     
     def save_configuration(self):
         """保存当前配置到文件"""
@@ -1156,7 +1154,7 @@ class Page11Widget(QWidget):
         self.trial_timer.stop()
         self.inter_trial_timer.stop()
         self.preparation_timer.stop()
-        self.master_frame_timer.stop()
+        # self.master_frame_timer.stop()
 
         # 停止所有刺激
         for widget in self.stimulus_widgets.values():
@@ -1166,7 +1164,7 @@ class Page11Widget(QWidget):
         self.master_frame_count = 0
         self.master_last_stats_time = 0.0
         # note: 启动主帧更新定时器
-        self.master_frame_timer.start(int(self.master_timer_interval))
+        # self.master_frame_timer.start(int(self.master_timer_interval))
 
         # 生成试验序列
         self._generate_trial_sequence()
@@ -1175,34 +1173,31 @@ class Page11Widget(QWidget):
         total_trials = sum(self.frequency_counts.values())
 
         # 启动自动录制
-        main_window = self.window()
-        if hasattr(main_window, 'start_auto_recording'):
-            success = main_window.start_auto_recording(
-                experiment_name="ssvep_experiment",
-                participant_id=self.name,
-                page_name="Page11_SSVEP",
-                storage_path=self.storage_path
-            )
-            if not success:
-                QMessageBox.warning(self, "错误", "启动数据记录失败！")
-                return
+        self.request_record.emit(True, {
+            "participant": self.name,
+            "type": "ssvep_experiment",
+            "page": "Page11_SSVEP",
+            "storage_path": self.storage_path,
+            "params": {
+                "frequency_counts": self.frequency_counts,
+                "position_configs": self.position_configs,
+                "trial_duration": self.trial_duration,
+                "inter_trial_interval": self.inter_trial_interval,
+                "trial_order": 'random' if self.is_random_order else 'fixed',
+                "monitor_refresh_rate": 60.0 # 默认值，实际值在VisualStimulusWidget中
+            }
+        })
 
         # 记录事件：实验开始
-        if hasattr(main_window, 'data_manager'):
-            main_window.data_manager.add_event_marker(
-                'session_start',
-                'experiment',
-                'Page11_SSVEP',
-                metadata={
-                    'participant': self.name,
-                    'total_trials': total_trials,
-                    'trial_duration': self.trial_duration,
-                    'inter_trial_interval': self.inter_trial_interval,
-                    'trial_order': '随机' if self.is_random_order else '固定',
-                    'frequency_counts': self.frequency_counts,
-                    'position_configs': self.position_configs  # 记录频率相位配置
-                }
-            )
+        self.send_marker.emit('session_start', {
+            'participant': self.name,
+            'total_trials': total_trials,
+            'trial_duration': self.trial_duration,
+            'inter_trial_interval': self.inter_trial_interval,
+            'trial_order': '随机' if self.is_random_order else '固定',
+            'frequency_counts': self.frequency_counts,
+            'position_configs': self.position_configs  # 记录频率相位配置
+        })
 
         # 初始化试验计数器
         self.current_trial = 0
@@ -1239,22 +1234,18 @@ class Page11Widget(QWidget):
         position_key = SSVEP_FREQUENCY_POSITIONS[self.current_frequency_key]
 
         # 记录事件：试验开始
-        main_window = self.window()
-        if hasattr(main_window, 'data_manager'):
-            main_window.data_manager.add_event_marker(
-                f'trial_{self.current_trial + 1}_start',
-                'experiment',
-                'Page11_SSVEP',
-                metadata={
-                    'trial': self.current_trial + 1,
-                    'frequency': freq_value,
-                    'frequency_key': self.current_frequency_key,
-                    'position': position_key,
-                    'trial_duration': self.trial_duration,
-                    'configured_frequency': self.position_configs[position_key]['frequency'],
-                    'configured_phase': self.position_configs[position_key]['phase']
-                }
-            )
+        self.send_marker.emit(
+            f'trial_{self.current_trial + 1}_start',
+            {
+                'trial': self.current_trial + 1,
+                'frequency': freq_value,
+                'frequency_key': self.current_frequency_key,
+                'position': position_key,
+                'trial_duration': self.trial_duration,
+                'configured_frequency': self.position_configs[position_key]['frequency'],
+                'configured_phase': self.position_configs[position_key]['phase']
+            }
+        )
 
         # 启动对应位置的刺激器
         self.current_stimulus_widget = self.stimulus_widgets[position_key]
@@ -1302,6 +1293,17 @@ class Page11Widget(QWidget):
             # 启动试验定时器
             self.trial_timer.start(int(self.trial_duration * 1000))
 
+            # 【新增】记录事件：刺激正式开始（SSVEP闪烁开始）
+            # 之前的 trial_start 实际上是注视点(Fixation)开始，两者相差500ms
+            self.send_marker.emit(
+                'stimulus_onset',
+                {
+                    'trial': self.current_trial + 1,
+                    'frequency': fv,
+                    'timestamp_type': 'visual_onset'
+                }
+            )
+
         QtCore.QTimer.singleShot(500, _start_stim)
 
     def end_trial(self):
@@ -1311,19 +1313,15 @@ class Page11Widget(QWidget):
             return
 
         # 记录事件：试验结束
-        main_window = self.window()
-        if hasattr(main_window, 'data_manager'):
-            freq_value = int(self.current_frequency_key.split('_')[1]) if self.current_frequency_key else 0
-            main_window.data_manager.add_event_marker(
-                f'trial_{self.current_trial + 1}_end',
-                'experiment',
-                'Page11_SSVEP',
-                metadata={
-                    'trial': self.current_trial + 1,
-                    'frequency': freq_value,
-                    'frequency_key': self.current_frequency_key
-                }
-            )
+        freq_value = int(self.current_frequency_key.split('_')[1]) if self.current_frequency_key else 0
+        self.send_marker.emit(
+            f'trial_{self.current_trial + 1}_end',
+            {
+                'trial': self.current_trial + 1,
+                'frequency': freq_value,
+                'frequency_key': self.current_frequency_key
+            }
+        )
 
         # 停止当前刺激
         if self.current_stimulus_widget:
@@ -1362,19 +1360,16 @@ class Page11Widget(QWidget):
         self.trial_timer.stop()
         self.inter_trial_timer.stop()
         self.preparation_timer.stop()
-        self.master_frame_timer.stop()
+        # self.master_frame_timer.stop()
 
         # 记录事件：Session 结束
-        if hasattr(main_window, 'data_manager'):
-            main_window.data_manager.add_event_marker(
-                'session_end',
-                'experiment',
-                'Page11_SSVEP',
-                metadata={
-                    'total_trials_completed': self.num_trials,
-                    'participant': self.name
-                }
-            )
+        self.send_marker.emit(
+            'session_end',
+            {
+                'total_trials_completed': self.num_trials,
+                'participant': self.name
+            }
+        )
         
         # 【关键修复】延迟停止录制，确保所有标记都已写入文件
         # 使用QTimer.singleShot延迟200ms后再停止录制和恢复界面
@@ -1466,11 +1461,8 @@ class Page11Widget(QWidget):
     
     def _finish_experiment_cleanup(self):
         """完成实验后的清理工作（在标记写入后执行）"""
-        main_window = self.window()
-        
         # 停止自动录制
-        if hasattr(main_window, 'stop_auto_recording'):
-            main_window.stop_auto_recording()
+        self.request_record.emit(False, {})
 
     def stop_experiment(self):
         """停止实验"""
@@ -1487,21 +1479,18 @@ class Page11Widget(QWidget):
         self.trial_timer.stop()
         self.inter_trial_timer.stop()
         self.preparation_timer.stop()
-        self.master_frame_timer.stop()
+        # self.master_frame_timer.stop()
 
         # 记录事件：Session 停止（手动停止）
-        if hasattr(main_window, 'data_manager'):
-            main_window.data_manager.add_event_marker(
-                'session_stopped',
-                'experiment',
-                'Page11_SSVEP',
-                metadata={
-                    'trials_completed': self.current_trial,
-                    'total_trials': self.num_trials,
-                    'participant': self.name,
-                    'stop_type': 'manual'
-                }
-            )
+        self.send_marker.emit(
+            'session_stopped',
+            {
+                'trials_completed': self.current_trial,
+                'total_trials': self.num_trials,
+                'participant': self.name,
+                'stop_type': 'manual'
+            }
+        )
         
         # 【关键修复】延迟停止录制，确保所有标记都已写入文件
         QtCore.QTimer.singleShot(200, self._stop_experiment_cleanup)
@@ -1584,8 +1573,5 @@ class Page11Widget(QWidget):
     
     def _stop_experiment_cleanup(self):
         """停止实验后的清理工作（在标记写入后执行）"""
-        main_window = self.window()
-        
         # 停止自动录制
-        if hasattr(main_window, 'stop_auto_recording'):
-            main_window.stop_auto_recording()
+        self.request_record.emit(False, {})
