@@ -24,6 +24,7 @@ from page8 import Page8Widget
 from page9 import Page9Widget
 from page10 import Page10Widget
 from page11 import Page11Widget
+from page12 import Page12Widget
 
 # 导入新增的数据管理组件
 from udp_receiver import UdpEegReceiver
@@ -610,6 +611,19 @@ class Ui_MainWindow(QMainWindow):
         self.btn_lef_ssvep.setObjectName("btn_lef_ssvep")
         self.verticalLayout_8.addWidget(self.btn_lef_ssvep)
 
+        # 左侧实时SSVEP推理按钮 (Page12)
+        self.btn_lef_inference = QtWidgets.QPushButton(parent=self.left_center)
+        self.btn_lef_inference.setMinimumSize(QtCore.QSize(0, 50))
+        self.btn_lef_inference.setMaximumSize(QtCore.QSize(16777215, 50))
+        self.btn_lef_inference.setText("")
+        icon_inf = QtGui.QIcon()
+        # 复用 hacher.png 或使用其他图标，这里暂时复用 pikachu.png 表示智能
+        icon_inf.addPixmap(QtGui.QPixmap("resources/icons/pikachu.png"), QtGui.QIcon.Mode.Normal, QtGui.QIcon.State.Off)
+        self.btn_lef_inference.setIcon(icon_inf)
+        self.btn_lef_inference.setIconSize(QtCore.QSize(32, 32))
+        self.btn_lef_inference.setObjectName("btn_lef_inference")
+        self.verticalLayout_8.addWidget(self.btn_lef_inference)
+
         # 左侧实时波形按钮
         self.btn_lef_waveform = QtWidgets.QPushButton(parent=self.left_center)
         self.btn_lef_waveform.setMinimumSize(QtCore.QSize(0, 50))
@@ -707,7 +721,12 @@ class Ui_MainWindow(QMainWindow):
         self.page_11.setObjectName("page_11")
         self.stackedWidget.addWidget(self.page_11)
 
-        # 将实时EEG波形显示（page9）放到最后一个索引（索引10）
+        # 新增 Page12: 实时 SSVEP 推理
+        self.page_12 = Page12Widget(self.stackedWidget, udp_receiver=self.udp_receiver)
+        self.page_12.setObjectName("page_12")
+        self.stackedWidget.addWidget(self.page_12)
+
+        # 将实时EEG波形显示（page9）放到最后一个索引（索引11）
         self.page_9 = Page9Widget(self.stackedWidget, udp_receiver=self.udp_receiver, data_manager=self.data_manager)
         self.page_9.setObjectName("page_9")
         self.stackedWidget.addWidget(self.page_9)
@@ -737,6 +756,7 @@ class Ui_MainWindow(QMainWindow):
             self.stackedWidget,
             self.btn_lef_eog,
             self.btn_lef_ssvep,
+            self.btn_lef_inference,
             # self.btn_lef_config,
         )
 
@@ -776,6 +796,7 @@ class Ui_MainWindow(QMainWindow):
         stackedWidget,
         btn_lef_eog,
         btn_lef_ssvep,
+        btn_lef_inference,
         # btn_lef_config,
     ):
         btn_lef_home.clicked.connect(lambda: self.change_btn_page(0, stackedWidget))
@@ -788,7 +809,8 @@ class Ui_MainWindow(QMainWindow):
         btn_lef_mi_upper.clicked.connect(lambda: self.change_btn_page(7, stackedWidget))
         btn_lef_eog.clicked.connect(lambda: self.change_btn_page(8, stackedWidget))
         btn_lef_ssvep.clicked.connect(lambda: self.change_btn_page(9, stackedWidget))
-        btn_lef_waveform.clicked.connect(lambda: self.change_btn_page(10, stackedWidget))
+        self.btn_lef_inference.clicked.connect(lambda: self.change_btn_page(10, stackedWidget))
+        btn_lef_waveform.clicked.connect(lambda: self.change_btn_page(11, stackedWidget))
         # btn_lef_config.clicked.connect(lambda: self.change_btn_page(11, stackedWidget))
         stackedWidget.setCurrentIndex(0)
 
@@ -846,6 +868,7 @@ class Ui_MainWindow(QMainWindow):
         self.btn_lef_mi_upper.setStyleSheet(default_style)
         self.btn_lef_eog.setStyleSheet(default_style)
         self.btn_lef_ssvep.setStyleSheet(default_style)
+        self.btn_lef_inference.setStyleSheet(default_style)
         self.btn_lef_waveform.setStyleSheet(default_style)
         # self.btn_lef_config.setStyleSheet(default_style)
 
@@ -881,6 +904,9 @@ class Ui_MainWindow(QMainWindow):
             self.btn_lef_ssvep.setStyleSheet(selected_style)
             self.proj_title.setText("SSVEP实验, 稳态视觉诱发电位实验")
         elif current_index == 10:
+            self.btn_lef_inference.setStyleSheet(selected_style)
+            self.proj_title.setText("PC端实时SSVEP推理, AR/Robot联动控制")
+        elif current_index == 11:
             self.btn_lef_waveform.setStyleSheet(selected_style)
             self.proj_title.setText("实时EEG波形显示, 监控EEG数据接收状态")
         # elif current_index == 11:

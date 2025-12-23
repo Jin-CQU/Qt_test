@@ -9,4 +9,6 @@ dependencies = [
     "pyqtgraph>=0.13.7",
     "qtgui>=0.0.1",
     "numpy>=1.24.0",
+    "scipy>=1.16.3",
+    "scikit-learn>=1.8.0",
 ]
