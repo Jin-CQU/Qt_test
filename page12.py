@@ -37,9 +37,10 @@ DEFAULT_TARGET_FREQS = [8.2, 9.2, 10.2, 11.2]
 DEFAULT_TARGET_PHASES = [0.0, 0.25, 0.5, 0.75] 
 DEFAULT_LABELS = ["Left", "Right", "Forward", "Back"] 
 
-CONFIDENCE_THRESHOLD = 0.6  
+CONFIDENCE_THRESHOLD = 0.55
 COOLDOWN_TIME = 3.0         
-WARMUP_TIME = 1.0           
+WARMUP_TIME = 1.0
+MAX_SILENCE_TIME = 6.0      # 最长沉默时间(秒)，超过此时间强制发送none指令
 
 # ================= 高性能绘图组件 =================
 class OptimizedChannelPlot(QWidget):
@@ -221,6 +222,7 @@ class SSVEPInferenceWorker(QObject):
         
         # 状态控制
         self.last_trigger_time = 0   
+        self.last_send_time = 0      # 上次发送指令的时间（用于强制发送检测）
         self.warmup_end_time = 0
         
         # 分析器
@@ -239,6 +241,7 @@ class SSVEPInferenceWorker(QObject):
         self.running = True
         self.numpy_buffer.fill(0)
         self.last_trigger_time = 0
+        self.last_send_time = time.time()  # 初始化发送时间
         self.warmup_end_time = time.time() + WARMUP_TIME
         
         # 初始化 UDP Socket
@@ -303,6 +306,7 @@ class SSVEPInferenceWorker(QObject):
                             # 重置缓冲区
                             if len(self.clients) == 1:
                                 self.last_trigger_time = 0
+                                self.last_send_time = time.time()  # 重置发送时间
                                 self.warmup_end_time = time.time() + WARMUP_TIME 
                                 self.numpy_buffer.fill(0)
                         
@@ -350,9 +354,11 @@ class SSVEPInferenceWorker(QObject):
         msg = {
             "type": "command", 
             "action": command, 
-            "confidence": float(confidence)
+            "confidence": float(confidence),
+            "timestamp": time.time()
         }
         self._broadcast_udp(msg)
+        self.last_send_time = time.time()  # 更新发送时间
         self.inference_result.emit(command, confidence)
 
     def _broadcast_udp(self, msg_dict):
@@ -414,6 +420,13 @@ class SSVEPInferenceWorker(QObject):
                 # 检查热身时间
                 rem_warm = self.warmup_end_time - now
                 if rem_warm > 0:
+                    continue
+
+                # 检查是否超过最大沉默时间（不在冷却期内）
+                silence_duration = now - self.last_send_time
+                if silence_duration > MAX_SILENCE_TIME:
+                    self.send_command("none", 0.0)
+                    self.log_message.emit(f"超过{MAX_SILENCE_TIME}秒无指令，强制发送none")
                     continue
 
                 # 执行推理
