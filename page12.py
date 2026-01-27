@@ -34,11 +34,11 @@ STRIDE_SECONDS = 0.2
 
 # 默认目标频率配置
 DEFAULT_TARGET_FREQS = [8.2, 9.2, 10.2, 11.2]
-DEFAULT_TARGET_PHASES = [0.0, 0.25, 0.5, 0.75] 
+DEFAULT_TARGET_PHASES = [0.5, 0.25, 0.0, 0.75] 
 DEFAULT_LABELS = ["Left", "Right", "Forward", "Back"] 
 
-CONFIDENCE_THRESHOLD = 0.55
-COOLDOWN_TIME = 3.0         
+CONFIDENCE_THRESHOLD = 0.6
+COOLDOWN_TIME = 2.0         
 WARMUP_TIME = 1.0
 MAX_SILENCE_TIME = 6.0      # 最长沉默时间(秒)，超过此时间强制发送none指令
 
@@ -157,48 +157,179 @@ class OptimizedChannelPlot(QWidget):
 
 # ================= 核心算法类 =================
 class AsyncSSVEPAnalyzer:
-    """SSVEP 分析器 (封装 CCA 逻辑)"""
-    def __init__(self, target_freqs, fs):
-        self.freqs = target_freqs
+    """
+    SSVEP 分析器 (封装 CCA 逻辑)
+    优化: 
+    1. 预计算参考信号模板
+    2. 使用带通滤波 (替代高通)
+    3. 添加频率特异性滤波
+    4. 连续确认机制
+    """
+    def __init__(self, target_freqs, fs, n_samples=None):
+        self.freqs = list(target_freqs)
         self.fs = fs
+        self.n_samples = n_samples or int(fs * WINDOW_SECONDS)
         self.cca = CCA(n_components=1) if SKLEARN_AVAILABLE else None
         
-        # 滤波器设计 (6阶巴特沃斯高通)
-        fmaxd = 6  
+        # 带通滤波器设计 (替代单纯高通)
+        # 范围: 6Hz ~ 45Hz，覆盖目标频率及其谐波，同时滤除低频漂移和高频噪声
         nyq = 0.5 * fs
-        fmaxn = fmaxd / nyq  
-        self.b, self.a = butter(6, fmaxn, btype='high')
+        low_cut = 6.0 / nyq
+        high_cut = 50.0 / nyq
+        self.b_bp, self.a_bp = butter(4, [low_cut, high_cut], btype='band')
+        
+        # 为每个目标频率设计窄带滤波器 (中心频率 ± 1Hz)
+        self.narrow_filters = {}
+        for freq in self.freqs:
+            bw = 1.5  # 带宽 ±1.5Hz
+            low = max(1.0, freq - bw) / nyq
+            high = min(nyq * 0.95, freq + bw) / nyq
+            b, a = butter(4, [low, high], btype='band')
+            self.narrow_filters[freq] = (b, a)
+        
+        # 预计算参考信号缓存
+        self._ref_cache = {}
+        self._build_reference_cache()
+        
+        # 连续确认机制：需要连续N次识别到同一结果
+        self.confirm_count = 0
+        self.last_detected = -1
+        self.CONFIRM_THRESHOLD = 2  # 需要连续2次确认
+
+    def _build_reference_cache(self):
+        """预计算所有目标频率的参考信号模板"""
+        self._ref_cache.clear()
+        t = np.linspace(0, self.n_samples / self.fs, self.n_samples, endpoint=False)
+        
+        for freq in self.freqs:
+            # 基频 + 2次谐波 + 3次谐波
+            harmonics = []
+            for h in [1, 2, 3]:  # 1次、2次、3次谐波
+                harm_freq = h * freq
+                if harm_freq < self.fs / 2:  # 避免超过奈奎斯特频率
+                    harmonics.append(np.sin(2 * np.pi * harm_freq * t))
+                    harmonics.append(np.cos(2 * np.pi * harm_freq * t))
+            
+            self._ref_cache[freq] = np.column_stack(harmonics)
+        
+        print(f"[AsyncSSVEPAnalyzer] 参考信号已预计算: {self.freqs}, 样本数: {self.n_samples}")
 
     def update_freqs(self, target_freqs):
-        self.freqs = target_freqs
+        """更新目标频率并重建缓存"""
+        self.freqs = list(target_freqs)
+        # 重建窄带滤波器
+        nyq = 0.5 * self.fs
+        self.narrow_filters = {}
+        for freq in self.freqs:
+            bw = 1.5
+            low = max(1.0, freq - bw) / nyq
+            high = min(nyq * 0.95, freq + bw) / nyq
+            b, a = butter(4, [low, high], btype='band')
+            self.narrow_filters[freq] = (b, a)
+        self._build_reference_cache()
 
-    def _generate_reference_signal(self, freq, length_samples):
-        t = np.linspace(0, length_samples / self.fs, length_samples, endpoint=False)
-        sin_wave = np.sin(2 * np.pi * freq * t)
-        cos_wave = np.cos(2 * np.pi * freq * t)
-        return np.array([sin_wave, cos_wave]).T
+    def update_window_size(self, n_samples):
+        """更新窗口大小并重建缓存"""
+        if n_samples != self.n_samples:
+            self.n_samples = n_samples
+            self._build_reference_cache()
+
+    def reset_confirm(self):
+        """重置确认计数（在触发后调用）"""
+        self.confirm_count = 0
+        self.last_detected = -1
+
+    def _get_reference_signal(self, freq):
+        """从缓存获取参考信号（O(1)查找）"""
+        return self._ref_cache.get(freq)
 
     def preprocess(self, raw_data):
-        try: return filtfilt(self.b, self.a, raw_data, axis=1) # noqa
-        except: return raw_data
+        """带通滤波预处理"""
+        try: 
+            return filtfilt(self.b_bp, self.a_bp, raw_data, axis=1)
+        except Exception: 
+            return raw_data
+
+    def _compute_snr(self, data, freq):
+        """计算特定频率的信噪比，用于辅助判断"""
+        try:
+            b, a = self.narrow_filters.get(freq, (None, None))
+            if b is None:
+                return 0.0
+            # 窄带滤波后的能量
+            narrow_filtered = filtfilt(b, a, data, axis=1)
+            signal_power = np.mean(narrow_filtered ** 2)
+            # 总能量
+            total_power = np.mean(data ** 2)
+            if total_power < 1e-10:
+                return 0.0
+            return signal_power / total_power
+        except Exception:
+            return 0.0
 
     def predict(self, buffer_data):
-        if not self.cca: return -1, 0.0
+        """
+        执行CCA推理，带连续确认机制
+        返回: (best_idx, score, confirmed)
+        - confirmed=True 表示已连续确认，可以发送指令
+        """
+        if not self.cca: 
+            return -1, 0.0, False
         
         n_samples = buffer_data.shape[1]
+        
+        if n_samples != self.n_samples:
+            self.update_window_size(n_samples)
+        
         eeg_data = self.preprocess(buffer_data) 
-        X = eeg_data.T 
+        X = eeg_data.T  # (n_samples, n_channels)
+        
         scores = []
+        snr_scores = []
+        
         for freq in self.freqs:
-            Y = self._generate_reference_signal(freq, n_samples)
+            Y = self._get_reference_signal(freq)
+            if Y is None:
+                scores.append(0.0)
+                snr_scores.append(0.0)
+                continue
             try:
                 self.cca.fit(X, Y)
                 X_c, Y_c = self.cca.transform(X, Y)
                 corr = np.corrcoef(X_c[:, 0], Y_c[:, 0])[0, 1]
                 scores.append(corr if not np.isnan(corr) else 0.0)
-            except: scores.append(0.0)
-        if not scores: return -1, 0.0
-        return np.argmax(scores), max(scores)
+                
+                # 计算该频率的SNR作为辅助指标
+                snr = self._compute_snr(buffer_data, freq)
+                snr_scores.append(snr)
+            except Exception:
+                scores.append(0.0)
+                snr_scores.append(0.0)
+        
+        if not scores: 
+            return -1, 0.0, False
+        
+        # 综合评分：CCA相关性 * SNR权重
+        # 这样可以抑制没有真实信号但CCA相关性高的误检
+        combined_scores = []
+        for i, (cca_score, snr) in enumerate(zip(scores, snr_scores)):
+            # SNR 加权，但避免 SNR 为0时完全失效
+            weight = 0.7 + 0.3 * min(snr * 10, 1.0)  # SNR归一化后加权
+            combined_scores.append(cca_score * weight)
+        
+        best_idx = np.argmax(combined_scores)
+        best_score = scores[best_idx]  # 返回原始CCA分数
+        
+        # 连续确认机制
+        if best_idx == self.last_detected:
+            self.confirm_count += 1
+        else:
+            self.confirm_count = 1
+            self.last_detected = best_idx
+        
+        confirmed = self.confirm_count >= self.CONFIRM_THRESHOLD
+        
+        return best_idx, best_score, confirmed
 
 # ================= 后台工作线程 =================
 class SSVEPInferenceWorker(QObject):
@@ -386,6 +517,14 @@ class SSVEPInferenceWorker(QObject):
             self.udp_sock.sendto(data, addr)
         except: pass
 
+    def _clear_data_queue(self):
+        """清空数据队列"""
+        while not self.data_queue.empty():
+            try:
+                self.data_queue.get(block=False)
+            except queue.Empty:
+                break
+
     def processing_loop(self):
         """主推理循环 (运行在独立线程)"""
         last_predict = time.time()
@@ -393,7 +532,31 @@ class SSVEPInferenceWorker(QObject):
         while self.running:
             self._cleanup_clients()
 
-            # 1. 处理数据队列，更新缓冲区
+            now = time.time()
+            
+            # 先检查是否在冷却/热身期，如果是则丢弃所有数据
+            elapsed_cool = now - self.last_trigger_time
+            in_cooldown = elapsed_cool < COOLDOWN_TIME
+            
+            if in_cooldown:
+                self.warmup_end_time = self.last_trigger_time + COOLDOWN_TIME + WARMUP_TIME
+            
+            rem_warm = self.warmup_end_time - now
+            in_warmup = rem_warm > 0
+            
+            # 冷却期或热身期：清空队列和缓冲区，不处理任何数据
+            if in_cooldown or in_warmup:
+                self._clear_data_queue()  # 关键修复：清空队列！
+                with self.lock:
+                    self.numpy_buffer.fill(0)
+                self.analyzer.reset_confirm()  # 重置连续确认计数
+                
+                if now - last_predict >= STRIDE_SECONDS:
+                    last_predict = now
+                time.sleep(0.01)
+                continue
+
+            # 正常工作期：处理数据队列，更新缓冲区
             while not self.data_queue.empty():
                 try:
                     ch_idx, samples = self.data_queue.get(block=False)
@@ -405,24 +568,10 @@ class SSVEPInferenceWorker(QObject):
                 except queue.Empty:
                     break
 
-            now = time.time()
             if now - last_predict >= STRIDE_SECONDS:
                 last_predict = now
                 
-                # 检查冷却时间
-                elapsed_cool = now - self.last_trigger_time
-                if elapsed_cool < COOLDOWN_TIME:
-                    with self.lock:
-                        self.numpy_buffer.fill(0)
-                        self.warmup_end_time = self.last_trigger_time + COOLDOWN_TIME + WARMUP_TIME
-                    continue
-
-                # 检查热身时间
-                rem_warm = self.warmup_end_time - now
-                if rem_warm > 0:
-                    continue
-
-                # 检查是否超过最大沉默时间（不在冷却期内）
+                # 检查是否超过最大沉默时间
                 silence_duration = now - self.last_send_time
                 if silence_duration > MAX_SILENCE_TIME:
                     self.send_command("none", 0.0)
@@ -430,16 +579,25 @@ class SSVEPInferenceWorker(QObject):
                     continue
 
                 # 执行推理
-                with self.lock: buffer_copy = self.numpy_buffer.copy()
+                with self.lock: 
+                    buffer_copy = self.numpy_buffer.copy()
                 
-                if np.sqrt(np.mean(buffer_copy**2)) < 1e-6: continue
+                if np.sqrt(np.mean(buffer_copy**2)) < 1e-6: 
+                    self.analyzer.reset_confirm()  # 无有效数据时重置确认
+                    continue
 
-                best_idx, score = self.analyzer.predict(buffer_copy)
+                best_idx, score, confirmed = self.analyzer.predict(buffer_copy)
                 
-                if best_idx != -1 and score > CONFIDENCE_THRESHOLD:
+                # 需要同时满足：置信度阈值 + 连续确认
+                if best_idx != -1 and score > CONFIDENCE_THRESHOLD and confirmed:
                     cmd = self.labels[best_idx]
                     self.send_command(cmd, score)
                     self.last_trigger_time = now
+                    # 触发后立即清空，防止残留数据
+                    self._clear_data_queue()
+                    with self.lock:
+                        self.numpy_buffer.fill(0)
+                    self.analyzer.reset_confirm()  # 重置确认计数
             else:
                 time.sleep(0.01)
 
