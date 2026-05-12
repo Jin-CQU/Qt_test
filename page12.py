@@ -33,9 +33,9 @@ WINDOW_SECONDS = 2
 STRIDE_SECONDS = 0.2      
 
 # 默认目标频率配置
-DEFAULT_TARGET_FREQS = [8.2, 9.2, 10.2, 11.2]
-DEFAULT_TARGET_PHASES = [0.5, 0.25, 0.0, 0.75] 
-DEFAULT_LABELS = ["Left", "Right", "Forward", "Back"] 
+DEFAULT_TARGET_FREQS = [9.5, 9.0, 10.0, 11.0]
+DEFAULT_TARGET_PHASES = [0.0, 0.0, 0.0, 0.0]
+DEFAULT_LABELS = ["Left", "Right", "Forward", "Back"]
 
 CONFIDENCE_THRESHOLD = 0.6
 COOLDOWN_TIME = 2.0         

@@ -25,6 +25,7 @@ from page9 import Page9Widget
 from page10 import Page10Widget
 from page11 import Page11Widget
 from page12 import Page12Widget
+from page13 import Page13Widget
 
 # 导入新增的数据管理组件
 from udp_receiver import UdpEegReceiver
@@ -49,6 +50,12 @@ class Ui_MainWindow(QMainWindow):
             self.page_11.request_record.connect(self.handle_record_request)
             self.page_11.send_marker.connect(self.data_manager.handle_event_marker)
             self.page_11.update_context.connect(self.data_manager.update_experiment_context)
+        
+        # Page13 信号连接
+        if hasattr(self, 'page_13'):
+            self.page_13.request_record.connect(self.handle_record_request)
+            self.page_13.send_marker.connect(self.data_manager.handle_event_marker)
+            self.page_13.update_context.connect(self.data_manager.update_experiment_context)
 
     def init_data_system(self):
         """初始化数据接收和管理系统"""
@@ -300,7 +307,10 @@ class Ui_MainWindow(QMainWindow):
             else:
                 save_dir = os.path.join(os.getcwd(), "data")
                 
-            prefix = f"{params.get('type', 'exp')}_{params.get('participant', 'test')}"
+            # 优先使用params中指定的文件名前缀，否则自动生成
+            prefix = params.get('filename_prefix')
+            if not prefix:
+                prefix = f"{params.get('type', 'exp')}_{params.get('participant', 'test')}"
             
             # 更新 DataManager 配置
             # self.data_manager.update_experiment_context({"config": params})
@@ -635,6 +645,18 @@ class Ui_MainWindow(QMainWindow):
         self.btn_lef_waveform.setIconSize(QtCore.QSize(32, 32))
         self.btn_lef_waveform.setObjectName("btn_lef_waveform")
         self.verticalLayout_8.addWidget(self.btn_lef_waveform)
+
+        # 左侧 AR-机器人实验采集按钮 (Page13)
+        self.btn_lef_ar_robot = QtWidgets.QPushButton(parent=self.left_center)
+        self.btn_lef_ar_robot.setMinimumSize(QtCore.QSize(0, 50))
+        self.btn_lef_ar_robot.setMaximumSize(QtCore.QSize(16777215, 50))
+        self.btn_lef_ar_robot.setText("")
+        icon_ar = QtGui.QIcon()
+        icon_ar.addPixmap(QtGui.QPixmap("resources/icons/store.png"), QtGui.QIcon.Mode.Normal, QtGui.QIcon.State.Off)
+        self.btn_lef_ar_robot.setIcon(icon_ar)
+        self.btn_lef_ar_robot.setIconSize(QtCore.QSize(32, 32))
+        self.btn_lef_ar_robot.setObjectName("btn_lef_ar_robot")
+        self.verticalLayout_8.addWidget(self.btn_lef_ar_robot)
         
        
         
@@ -726,7 +748,12 @@ class Ui_MainWindow(QMainWindow):
         self.page_12.setObjectName("page_12")
         self.stackedWidget.addWidget(self.page_12)
 
-        # 将实时EEG波形显示（page9）放到最后一个索引（索引11）
+        # 新增 Page13: AR-机器人落地实验采集系统
+        self.page_13 = Page13Widget(self.stackedWidget, udp_receiver=self.udp_receiver)
+        self.page_13.setObjectName("page_13")
+        self.stackedWidget.addWidget(self.page_13)
+
+        # 将实时EEG波形显示（page9）放到最后一个索引（索引12）
         self.page_9 = Page9Widget(self.stackedWidget, udp_receiver=self.udp_receiver, data_manager=self.data_manager)
         self.page_9.setObjectName("page_9")
         self.stackedWidget.addWidget(self.page_9)
@@ -753,6 +780,7 @@ class Ui_MainWindow(QMainWindow):
             self.btn_lef_mi_lower,
             self.btn_lef_mi_upper,
             self.btn_lef_waveform,
+            self.btn_lef_ar_robot,
             self.stackedWidget,
             self.btn_lef_eog,
             self.btn_lef_ssvep,
@@ -793,6 +821,7 @@ class Ui_MainWindow(QMainWindow):
         btn_lef_mi_lower,
         btn_lef_mi_upper,
         btn_lef_waveform,
+        btn_lef_ar_robot,
         stackedWidget,
         btn_lef_eog,
         btn_lef_ssvep,
@@ -811,6 +840,7 @@ class Ui_MainWindow(QMainWindow):
         btn_lef_ssvep.clicked.connect(lambda: self.change_btn_page(9, stackedWidget))
         self.btn_lef_inference.clicked.connect(lambda: self.change_btn_page(10, stackedWidget))
         btn_lef_waveform.clicked.connect(lambda: self.change_btn_page(11, stackedWidget))
+        btn_lef_ar_robot.clicked.connect(lambda: self.change_btn_page(12, stackedWidget))
         # btn_lef_config.clicked.connect(lambda: self.change_btn_page(11, stackedWidget))
         stackedWidget.setCurrentIndex(0)
 
@@ -870,6 +900,7 @@ class Ui_MainWindow(QMainWindow):
         self.btn_lef_ssvep.setStyleSheet(default_style)
         self.btn_lef_inference.setStyleSheet(default_style)
         self.btn_lef_waveform.setStyleSheet(default_style)
+        self.btn_lef_ar_robot.setStyleSheet(default_style)
         # self.btn_lef_config.setStyleSheet(default_style)
 
         # 根据当前页面索引设置相应按钮的高亮颜色
@@ -909,6 +940,9 @@ class Ui_MainWindow(QMainWindow):
         elif current_index == 11:
             self.btn_lef_waveform.setStyleSheet(selected_style)
             self.proj_title.setText("实时EEG波形显示, 监控EEG数据接收状态")
+        elif current_index == 12:
+            self.btn_lef_ar_robot.setStyleSheet(selected_style)
+            self.proj_title.setText("AR-机器人落地实验采集, 手动控制Trial + 统一调度AR与机器人")
         # elif current_index == 11:
         #     self.btn_lef_config.setStyleSheet(selected_style)
         #     self.proj_title.setText("系统配置, 设置网络、存储和显示参数")
