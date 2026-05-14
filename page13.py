@@ -361,92 +361,331 @@ class Page13Widget(QWidget):
 
     # ================= UI 构建 =================
     def _setup_ui(self):
+        """重写UI布局: EEG波形为主, 日志次之, 控制面板紧凑化"""
         main_layout = QHBoxLayout(self)
-        main_layout.setContentsMargins(5, 5, 5, 5)
-        main_layout.setSpacing(5)
+        main_layout.setContentsMargins(4, 4, 4, 4)
+        main_layout.setSpacing(4)
 
-        splitter = QSplitter(Qt.Orientation.Horizontal)
+        # === 主水平分割: 左(EEG+日志) | 右(控制面板) ===
+        h_splitter = QSplitter(Qt.Orientation.Horizontal)
 
-        # ---- 左侧面板 ----
+        # ---- 左侧: 垂直分割 EEG波形(上) + 系统日志(下) ----
         left_panel = QWidget()
-        left_layout = QVBoxLayout(left_panel)
-        left_layout.setContentsMargins(5, 5, 5, 5)
-        left_layout.setSpacing(8)
+        left_vlayout = QVBoxLayout(left_panel)
+        left_vlayout.setContentsMargins(0, 0, 0, 0)
+        left_vlayout.setSpacing(4)
 
-        # 1. 被试信息
+        v_splitter = QSplitter(Qt.Orientation.Vertical)
+
+        # 1. 实时EEG波形 (主区域, 占最大空间)
+        wave_group = QGroupBox("实时EEG波形 (6通道)")
+        wave_group.setStyleSheet("QGroupBox::title { font-size: 11px; font-weight: bold; }")
+        wave_grid = QGridLayout()
+        wave_grid.setContentsMargins(2, 2, 2, 2)
+        wave_grid.setSpacing(2)
+        for i in range(6):
+            plot = OptimizedChannelPlot(i)
+            plot.setMinimumHeight(80)
+            self.plots[i] = plot
+            wave_grid.addWidget(plot, i // 3, i % 3)
+        wave_group.setLayout(wave_grid)
+        v_splitter.addWidget(wave_group)
+
+        # 2. 系统日志
+        log_group = QGroupBox("系统日志")
+        log_group.setStyleSheet("QGroupBox::title { font-size: 11px; font-weight: bold; }")
+        log_layout = QVBoxLayout()
+        log_layout.setContentsMargins(2, 2, 2, 2)
+        self.log_text = QTextEdit()
+        self.log_text.setReadOnly(True)
+        self.log_text.setMinimumHeight(100)
+        log_layout.addWidget(self.log_text)
+        log_group.setLayout(log_layout)
+        v_splitter.addWidget(log_group)
+
+        v_splitter.setStretchFactor(0, 3)
+        v_splitter.setStretchFactor(1, 1)
+        v_splitter.setSizes([500, 150])
+        left_vlayout.addWidget(v_splitter)
+        h_splitter.addWidget(left_panel)
+
+        # ---- 右侧: 控制面板 (用ScrollArea包裹, 紧凑排列) ----
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+
+        right_widget = QWidget()
+        right_layout = QVBoxLayout(right_widget)
+        right_layout.setContentsMargins(4, 4, 4, 4)
+        right_layout.setSpacing(6)
+
+        # ===== 1. 实验状态 (紧凑) =====
+        status_group = QGroupBox("实验状态")
+        status_group.setStyleSheet("QGroupBox::title { font-size: 11px; font-weight: bold; }")
+        status_vlayout = QVBoxLayout()
+        status_vlayout.setContentsMargins(4, 4, 4, 4)
+        status_vlayout.setSpacing(3)
+
+        self.status_trial = QLabel("Trial: -- / --")
+        self.status_trial.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.status_trial.setStyleSheet(
+            "font-size:13px;font-weight:bold;padding:3px;background:#f5f5f5;border-radius:3px;"
+        )
+        status_vlayout.addWidget(self.status_trial)
+
+        self.status_phase = QLabel("Phase: IDLE")
+        self.status_phase.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.status_phase.setStyleSheet(
+            "font-size:16px;font-weight:bold;padding:4px;background:#e3f2fd;"
+            "border:1px solid #2196F3;border-radius:4px;color:#1565C0;"
+        )
+        status_vlayout.addWidget(self.status_phase)
+
+        self.status_target = QLabel("目标: --")
+        self.status_target.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.status_target.setStyleSheet(
+            "font-size:11px;padding:2px;background:#e8f5e9;border-radius:2px;"
+        )
+        status_vlayout.addWidget(self.status_target)
+
+        self.status_freq = QLabel("频率: -- Hz | 相位: --")
+        self.status_freq.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.status_freq.setStyleSheet(
+            "font-size:10px;padding:2px;background:#fff3e0;border-radius:2px;color:#E65100;"
+        )
+        status_vlayout.addWidget(self.status_freq)
+
+        status_group.setLayout(status_vlayout)
+        right_layout.addWidget(status_group)
+
+        # ===== 2. 手动控制 (紧凑按钮) =====
+        ctrl_group = QGroupBox("手动控制")
+        ctrl_group.setStyleSheet("QGroupBox::title { font-size: 11px; font-weight: bold; }")
+        ctrl_layout = QVBoxLayout()
+        ctrl_layout.setContentsMargins(4, 4, 4, 4)
+        ctrl_layout.setSpacing(4)
+
+        self.btn_start_exp = QPushButton("▶ 开始实验")
+        self.btn_start_exp.setMinimumHeight(30)
+        self.btn_start_exp.setStyleSheet(
+            "background:#4CAF50;color:white;font-weight:bold;font-size:12px;padding:3px;"
+        )
+        self.btn_start_exp.clicked.connect(self._start_experiment)
+        ctrl_layout.addWidget(self.btn_start_exp)
+
+        self.btn_start_trial = QPushButton("▶ 开始下一个Trial")
+        self.btn_start_trial.setMinimumHeight(34)
+        self.btn_start_trial.setStyleSheet(
+            "background:#2196F3;color:white;font-weight:bold;font-size:13px;padding:3px;"
+        )
+        self.btn_start_trial.clicked.connect(self._start_next_trial)
+        self.btn_start_trial.setEnabled(False)
+        ctrl_layout.addWidget(self.btn_start_trial)
+
+        self.btn_stop_exp = QPushButton("⏹ 停止实验")
+        self.btn_stop_exp.setMinimumHeight(30)
+        self.btn_stop_exp.setStyleSheet(
+            "background:#f44336;color:white;font-weight:bold;font-size:12px;padding:3px;"
+        )
+        self.btn_stop_exp.clicked.connect(self._stop_experiment)
+        self.btn_stop_exp.setEnabled(False)
+        ctrl_layout.addWidget(self.btn_stop_exp)
+
+        robot_layout = QHBoxLayout()
+        robot_layout.setSpacing(4)
+        self.btn_robot_start = QPushButton("🤖 启动")
+        self.btn_robot_start.setStyleSheet(
+            "background:#FF9800;color:white;font-weight:bold;font-size:10px;padding:2px;"
+        )
+        self.btn_robot_start.clicked.connect(lambda: self.bridge.send_robot_command("start", 0.5))
+        robot_layout.addWidget(self.btn_robot_start)
+
+        self.btn_robot_stop = QPushButton("🛑 停止")
+        self.btn_robot_stop.setStyleSheet(
+            "background:#607D8B;color:white;font-weight:bold;font-size:10px;padding:2px;"
+        )
+        self.btn_robot_stop.clicked.connect(lambda: self.bridge.send_robot_command("stop"))
+        robot_layout.addWidget(self.btn_robot_stop)
+        ctrl_layout.addLayout(robot_layout)
+
+        ctrl_group.setLayout(ctrl_layout)
+        right_layout.addWidget(ctrl_group)
+
+        # ===== 3. 连接状态 (紧凑 2x2 网格) =====
+        conn_group = QGroupBox("连接状态")
+        conn_group.setStyleSheet("QGroupBox::title { font-size: 11px; font-weight: bold; }")
+        conn_grid = QGridLayout()
+        conn_grid.setContentsMargins(4, 4, 4, 4)
+        conn_grid.setSpacing(3)
+
+        self.eeg_status = QLabel("● EEG 等待数据...")
+        self.eeg_status.setStyleSheet("color:gray;font-size:10px;font-weight:bold;")
+        conn_grid.addWidget(QLabel("EEG:"), 0, 0)
+        conn_grid.addWidget(self.eeg_status, 0, 1)
+
+        self.unity_status = QLabel("○ Unity 离线")
+        self.unity_status.setStyleSheet("color:gray;font-size:10px;font-weight:bold;")
+        conn_grid.addWidget(QLabel("AR:"), 1, 0)
+        conn_grid.addWidget(self.unity_status, 1, 1)
+
+        self.robot_status = QLabel("○ 机器人 模拟")
+        self.robot_status.setStyleSheet("color:gray;font-size:10px;font-weight:bold;")
+        conn_grid.addWidget(QLabel("Robot:"), 2, 0)
+        conn_grid.addWidget(self.robot_status, 2, 1)
+
+        self.net_queue_status = QLabel("队列: 0")
+        self.net_queue_status.setStyleSheet("color:#666;font-size:10px;")
+        conn_grid.addWidget(QLabel("NetBuf:"), 3, 0)
+        conn_grid.addWidget(self.net_queue_status, 3, 1)
+
+        self.net_seq_status = QLabel("Seq: --")
+        self.net_seq_status.setStyleSheet("color:#666;font-size:10px;")
+        conn_grid.addWidget(QLabel("Seq:"), 4, 0)
+        conn_grid.addWidget(self.net_seq_status, 4, 1)
+
+        conn_group.setLayout(conn_grid)
+        right_layout.addWidget(conn_group)
+
+        # ===== 4. 网络调试 (紧凑) =====
+        debug_group = QGroupBox("网络调试")
+        debug_group.setStyleSheet("QGroupBox::title { font-size: 11px; font-weight: bold; }")
+        debug_layout = QVBoxLayout()
+        debug_layout.setContentsMargins(4, 4, 4, 4)
+        debug_layout.setSpacing(3)
+
+        debug_row1 = QHBoxLayout()
+        debug_row1.setSpacing(3)
+        self.btn_test_robot_start = QPushButton("Robot Start")
+        self.btn_test_robot_start.setStyleSheet("font-size:10px;padding:2px;")
+        self.btn_test_robot_start.clicked.connect(lambda: self.bridge.send_robot_command("start", 0.5))
+        debug_row1.addWidget(self.btn_test_robot_start)
+
+        self.btn_test_robot_stop = QPushButton("Robot Stop")
+        self.btn_test_robot_stop.setStyleSheet("font-size:10px;padding:2px;")
+        self.btn_test_robot_stop.clicked.connect(lambda: self.bridge.send_robot_command("stop"))
+        debug_row1.addWidget(self.btn_test_robot_stop)
+        debug_layout.addLayout(debug_row1)
+
+        debug_row2 = QHBoxLayout()
+        debug_row2.setSpacing(3)
+        self.btn_test_unity_cue = QPushButton("Unity Cue")
+        self.btn_test_unity_cue.setStyleSheet("font-size:10px;padding:2px;")
+        self.btn_test_unity_cue.clicked.connect(lambda: self.bridge.send_experiment_command("cue", 0, 0.0))
+        debug_row2.addWidget(self.btn_test_unity_cue)
+
+        self.btn_test_unity_stim = QPushButton("Unity Stim")
+        self.btn_test_unity_stim.setStyleSheet("font-size:10px;padding:2px;")
+        self.btn_test_unity_stim.clicked.connect(lambda: self.bridge.send_experiment_command("stim", 0, 5.0))
+        debug_row2.addWidget(self.btn_test_unity_stim)
+        debug_layout.addLayout(debug_row2)
+
+        self.btn_test_burst = QPushButton("🚀 压力测试: 连发10条")
+        self.btn_test_burst.setStyleSheet(
+            "font-size:10px;padding:2px;background:#E1F5FE;color:#0277BD;"
+        )
+        self.btn_test_burst.clicked.connect(self._test_burst_robot)
+        debug_layout.addWidget(self.btn_test_burst)
+
+        debug_group.setLayout(debug_layout)
+        right_layout.addWidget(debug_group)
+
+        # ===== 5. 被试信息 (紧凑 1行) =====
         info_group = QGroupBox("被试信息")
-        info_form = QFormLayout()
+        info_group.setStyleSheet("QGroupBox::title { font-size: 11px; font-weight: bold; }")
+        info_hlayout = QHBoxLayout()
+        info_hlayout.setContentsMargins(4, 4, 4, 4)
+        info_hlayout.setSpacing(4)
+
+        info_hlayout.addWidget(QLabel("姓名:"))
         self.name_input = QLineEdit()
         self.name_input.setPlaceholderText("请输入被试姓名")
-        info_form.addRow("姓名:", self.name_input)
+        self.name_input.setMaximumWidth(120)
+        info_hlayout.addWidget(self.name_input)
 
         self.path_label = QLabel(self._default_storage_path())
-        self.path_label.setStyleSheet("background:#f0f0f0;padding:4px;border:1px solid #ccc;")
+        self.path_label.setStyleSheet("background:#f0f0f0;padding:2px;border:1px solid #ccc;font-size:10px;")
         self.path_label.setWordWrap(True)
-        browse_btn = QPushButton("浏览...")
-        browse_btn.setMaximumWidth(80)
-        browse_btn.clicked.connect(self._browse_path)
-        path_layout = QHBoxLayout()
-        path_layout.addWidget(self.path_label, 1)
-        path_layout.addWidget(browse_btn)
-        info_form.addRow("保存路径:", path_layout)
-        info_group.setLayout(info_form)
-        left_layout.addWidget(info_group)
+        info_hlayout.addWidget(self.path_label, 1)
 
-        # 2. 实验参数
+        browse_btn = QPushButton("浏览...")
+        browse_btn.setMaximumWidth(50)
+        browse_btn.setStyleSheet("font-size:10px;padding:2px;")
+        browse_btn.clicked.connect(self._browse_path)
+        info_hlayout.addWidget(browse_btn)
+
+        info_group.setLayout(info_hlayout)
+        right_layout.addWidget(info_group)
+
+        # ===== 6. 实验参数 (紧凑 1行) =====
         param_group = QGroupBox("实验参数 (秒)")
-        param_form = QFormLayout()
+        param_group.setStyleSheet("QGroupBox::title { font-size: 11px; font-weight: bold; }")
+        param_hlayout = QHBoxLayout()
+        param_hlayout.setContentsMargins(4, 4, 4, 4)
+        param_hlayout.setSpacing(6)
+
         self.cue_spin = QDoubleSpinBox()
         self.cue_spin.setRange(0.5, 10.0)
         self.cue_spin.setDecimals(1)
         self.cue_spin.setSingleStep(0.5)
         self.cue_spin.setValue(DEFAULT_CUE_DURATION)
-        self.cue_spin.setSuffix(" s")
-        param_form.addRow("Cue 提示:", self.cue_spin)
+        self.cue_spin.setSuffix("s")
+        self.cue_spin.setMaximumWidth(70)
+        param_hlayout.addWidget(QLabel("Cue:"))
+        param_hlayout.addWidget(self.cue_spin)
 
         self.stim_spin = QDoubleSpinBox()
         self.stim_spin.setRange(1.0, 20.0)
         self.stim_spin.setDecimals(1)
         self.stim_spin.setSingleStep(0.5)
         self.stim_spin.setValue(DEFAULT_STIM_DURATION)
-        self.stim_spin.setSuffix(" s")
-        param_form.addRow("Stim 刺激:", self.stim_spin)
+        self.stim_spin.setSuffix("s")
+        self.stim_spin.setMaximumWidth(70)
+        param_hlayout.addWidget(QLabel("Stim:"))
+        param_hlayout.addWidget(self.stim_spin)
 
         self.rest_spin = QDoubleSpinBox()
         self.rest_spin.setRange(0.5, 10.0)
         self.rest_spin.setDecimals(1)
         self.rest_spin.setSingleStep(0.5)
         self.rest_spin.setValue(DEFAULT_REST_DURATION)
-        self.rest_spin.setSuffix(" s")
-        param_form.addRow("Rest 休息:", self.rest_spin)
-        param_group.setLayout(param_form)
-        left_layout.addWidget(param_group)
+        self.rest_spin.setSuffix("s")
+        self.rest_spin.setMaximumWidth(70)
+        param_hlayout.addWidget(QLabel("Rest:"))
+        param_hlayout.addWidget(self.rest_spin)
 
-        # 3. 目标配置表格 (频率+相位+Trial数)
-        target_group = QGroupBox("目标配置 (频率/相位/Trial数)")
+        param_hlayout.addStretch(1)
+        param_group.setLayout(param_hlayout)
+        right_layout.addWidget(param_group)
+
+        # ===== 7. 目标配置 (紧凑表格) =====
+        target_group = QGroupBox("目标配置")
+        target_group.setStyleSheet("QGroupBox::title { font-size: 11px; font-weight: bold; }")
         target_layout = QVBoxLayout()
+        target_layout.setContentsMargins(4, 4, 4, 4)
+        target_layout.setSpacing(3)
 
         self.target_table = QTableWidget()
         self.target_table.setColumnCount(4)
-        self.target_table.setHorizontalHeaderLabels(["目标", "频率(Hz)", "相位(0-1)", "Trial数"])
+        self.target_table.setHorizontalHeaderLabels(["目标", "频率", "相位", "Trial"])
         self.target_table.horizontalHeader().setStretchLastSection(True)
         self.target_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         self.target_table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectionBehavior.SelectRows)
         self.target_table.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.target_table.setMaximumHeight(140)
+        self.target_table.setStyleSheet("QTableWidget { font-size: 10px; }")
+        self.target_table.verticalHeader().setDefaultSectionSize(22)
 
-        # 初始化行
         self.target_table.setRowCount(len(DEFAULT_TARGET_CONFIGS))
         self.target_freq_spins: List[QDoubleSpinBox] = []
         self.target_phase_spins: List[QDoubleSpinBox] = []
         self.target_trial_spins: List[QSpinBox] = []
 
         for i, cfg in enumerate(DEFAULT_TARGET_CONFIGS):
-            # 目标名称 (只读)
             item = QTableWidgetItem(cfg["label"])
             item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
             self.target_table.setItem(i, 0, item)
 
-            # 频率
             freq_spin = QDoubleSpinBox()
             freq_spin.setRange(0.1, 100.0)
             freq_spin.setDecimals(1)
@@ -456,7 +695,6 @@ class Page13Widget(QWidget):
             self.target_table.setCellWidget(i, 1, freq_spin)
             self.target_freq_spins.append(freq_spin)
 
-            # 相位
             phase_spin = QDoubleSpinBox()
             phase_spin.setRange(0.0, 1.0)
             phase_spin.setDecimals(2)
@@ -465,7 +703,6 @@ class Page13Widget(QWidget):
             self.target_table.setCellWidget(i, 2, phase_spin)
             self.target_phase_spins.append(phase_spin)
 
-            # Trial数
             trial_spin = QSpinBox()
             trial_spin.setRange(0, 50)
             trial_spin.setValue(cfg["trials"])
@@ -475,195 +712,30 @@ class Page13Widget(QWidget):
 
         target_layout.addWidget(self.target_table)
 
-        # 总计显示
         self.total_label = QLabel("总计: 80 trials")
-        self.total_label.setStyleSheet("font-weight:bold;color:#0066cc;padding:4px;")
+        self.total_label.setStyleSheet("font-weight:bold;color:#0066cc;font-size:10px;padding:2px;")
         target_layout.addWidget(self.total_label)
 
-        # 发送配置按钮
-        send_cfg_btn = QPushButton("📡 发送频率配置到Unity")
-        send_cfg_btn.setStyleSheet("background:#2196F3;color:white;font-weight:bold;padding:6px;")
+        send_cfg_btn = QPushButton("📡 发送频率配置")
+        send_cfg_btn.setStyleSheet(
+            "background:#2196F3;color:white;font-weight:bold;font-size:11px;padding:3px;"
+        )
         send_cfg_btn.clicked.connect(self._send_target_config_to_unity)
         target_layout.addWidget(send_cfg_btn)
 
         target_group.setLayout(target_layout)
-        left_layout.addWidget(target_group)
-
-        # 4. 实时波形 (6通道)
-        wave_group = QGroupBox("实时EEG波形 (6通道)")
-        wave_grid = QGridLayout()
-        wave_grid.setContentsMargins(3, 3, 3, 3)
-        wave_grid.setSpacing(3)
-        for i in range(6):
-            plot = OptimizedChannelPlot(i)
-            plot.setMinimumHeight(100)
-            self.plots[i] = plot
-            wave_grid.addWidget(plot, i // 2, i % 2)
-        wave_group.setLayout(wave_grid)
-        left_layout.addWidget(wave_group, stretch=1)
-
-        left_layout.addStretch(0)
-        splitter.addWidget(left_panel)
-
-        # ---- 右侧面板 ----
-        right_panel = QWidget()
-        right_layout = QVBoxLayout(right_panel)
-        right_layout.setContentsMargins(5, 5, 5, 5)
-        right_layout.setSpacing(8)
-
-        # 1. 实验状态
-        status_group = QGroupBox("实验状态")
-        status_vlayout = QVBoxLayout()
-        self.status_trial = QLabel("Trial: -- / --")
-        self.status_trial.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.status_trial.setStyleSheet("font-size:18px;font-weight:bold;padding:8px;background:#f5f5f5;border-radius:5px;")
-        status_vlayout.addWidget(self.status_trial)
-
-        self.status_phase = QLabel("Phase: IDLE")
-        self.status_phase.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.status_phase.setStyleSheet(
-            "font-size:22px;font-weight:bold;padding:10px;background:#e3f2fd;border:2px solid #2196F3;border-radius:8px;color:#1565C0;"
-        )
-        status_vlayout.addWidget(self.status_phase)
-
-        self.status_target = QLabel("目标: --")
-        self.status_target.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.status_target.setStyleSheet("font-size:14px;padding:6px;background:#e8f5e9;border-radius:4px;")
-        status_vlayout.addWidget(self.status_target)
-
-        # 当前目标频率显示
-        self.status_freq = QLabel("频率: -- Hz | 相位: --")
-        self.status_freq.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.status_freq.setStyleSheet("font-size:12px;padding:4px;background:#fff3e0;border-radius:4px;color:#E65100;")
-        status_vlayout.addWidget(self.status_freq)
-
-        status_group.setLayout(status_vlayout)
-        right_layout.addWidget(status_group)
-
-        # 2. 手动控制
-        ctrl_group = QGroupBox("手动控制")
-        ctrl_layout = QVBoxLayout()
-
-        self.btn_start_exp = QPushButton("▶ 开始实验")
-        self.btn_start_exp.setMinimumHeight(45)
-        self.btn_start_exp.setStyleSheet("background:#4CAF50;color:white;font-weight:bold;font-size:14px;")
-        self.btn_start_exp.clicked.connect(self._start_experiment)
-        ctrl_layout.addWidget(self.btn_start_exp)
-
-        self.btn_start_trial = QPushButton("▶ 开始下一个Trial")
-        self.btn_start_trial.setMinimumHeight(55)
-        self.btn_start_trial.setStyleSheet("background:#2196F3;color:white;font-weight:bold;font-size:16px;")
-        self.btn_start_trial.clicked.connect(self._start_next_trial)
-        self.btn_start_trial.setEnabled(False)
-        ctrl_layout.addWidget(self.btn_start_trial)
-
-        self.btn_stop_exp = QPushButton("⏹ 停止实验")
-        self.btn_stop_exp.setMinimumHeight(45)
-        self.btn_stop_exp.setStyleSheet("background:#f44336;color:white;font-weight:bold;font-size:14px;")
-        self.btn_stop_exp.clicked.connect(self._stop_experiment)
-        self.btn_stop_exp.setEnabled(False)
-        ctrl_layout.addWidget(self.btn_stop_exp)
-
-        # 机器人手动控制
-        robot_layout = QHBoxLayout()
-        self.btn_robot_start = QPushButton("🤖 机器人启动")
-        self.btn_robot_start.setStyleSheet("background:#FF9800;color:white;font-weight:bold;")
-        self.btn_robot_start.clicked.connect(lambda: self.bridge.send_robot_command("start", 0.5))
-        robot_layout.addWidget(self.btn_robot_start)
-
-        self.btn_robot_stop = QPushButton("🛑 机器人停止")
-        self.btn_robot_stop.setStyleSheet("background:#607D8B;color:white;font-weight:bold;")
-        self.btn_robot_stop.clicked.connect(lambda: self.bridge.send_robot_command("stop"))
-        robot_layout.addWidget(self.btn_robot_stop)
-        ctrl_layout.addLayout(robot_layout)
-
-        ctrl_group.setLayout(ctrl_layout)
-        right_layout.addWidget(ctrl_group)
-
-        # 3. 连接状态
-        conn_group = QGroupBox("连接状态")
-        conn_form = QFormLayout()
-        self.eeg_status = QLabel("● EEG 等待数据...")
-        self.eeg_status.setStyleSheet("color:gray;font-weight:bold;")
-        conn_form.addRow("EEG:", self.eeg_status)
-
-        self.unity_status = QLabel("○ Unity 离线 (0 clients)")
-        self.unity_status.setStyleSheet("color:gray;font-weight:bold;")
-        conn_form.addRow("AR:", self.unity_status)
-
-        self.robot_status = QLabel("○ 机器人 模拟模式")
-        self.robot_status.setStyleSheet("color:gray;font-weight:bold;")
-        conn_form.addRow("Robot:", self.robot_status)
-
-        # 发送队列深度 (实时显示网络缓冲状态)
-        self.net_queue_status = QLabel("发送队列: 0")
-        self.net_queue_status.setStyleSheet("color:#666;font-size:11px;")
-        conn_form.addRow("NetBuf:", self.net_queue_status)
-
-        # 最后发送序列号
-        self.net_seq_status = QLabel("最后Seq: --")
-        self.net_seq_status.setStyleSheet("color:#666;font-size:11px;")
-        conn_form.addRow("Seq:", self.net_seq_status)
-        conn_group.setLayout(conn_form)
-        right_layout.addWidget(conn_group)
-
-        # 3.5 网络调试工具 (联调专用)
-        debug_group = QGroupBox("网络调试 (联调)")
-        debug_layout = QVBoxLayout()
-        debug_hint = QLabel("↓ 手动发送测试指令，验证网络调试助手能否收到")
-        debug_hint.setStyleSheet("color:#999;font-size:10px;")
-        debug_layout.addWidget(debug_hint)
-
-        debug_row1 = QHBoxLayout()
-        self.btn_test_robot_start = QPushButton("发 Robot Start")
-        self.btn_test_robot_start.setStyleSheet("font-size:11px;padding:4px;")
-        self.btn_test_robot_start.clicked.connect(lambda: self.bridge.send_robot_command("start", 0.5))
-        debug_row1.addWidget(self.btn_test_robot_start)
-
-        self.btn_test_robot_stop = QPushButton("发 Robot Stop")
-        self.btn_test_robot_stop.setStyleSheet("font-size:11px;padding:4px;")
-        self.btn_test_robot_stop.clicked.connect(lambda: self.bridge.send_robot_command("stop"))
-        debug_row1.addWidget(self.btn_test_robot_stop)
-        debug_layout.addLayout(debug_row1)
-
-        debug_row2 = QHBoxLayout()
-        self.btn_test_unity_cue = QPushButton("发 Unity Cue")
-        self.btn_test_unity_cue.setStyleSheet("font-size:11px;padding:4px;")
-        self.btn_test_unity_cue.clicked.connect(lambda: self.bridge.send_experiment_command("cue", 0, 0.0))
-        debug_row2.addWidget(self.btn_test_unity_cue)
-
-        self.btn_test_unity_stim = QPushButton("发 Unity Stim")
-        self.btn_test_unity_stim.setStyleSheet("font-size:11px;padding:4px;")
-        self.btn_test_unity_stim.clicked.connect(lambda: self.bridge.send_experiment_command("stim", 0, 5.0))
-        debug_row2.addWidget(self.btn_test_unity_stim)
-        debug_layout.addLayout(debug_row2)
-
-        self.btn_test_burst = QPushButton("🚀 压力测试: 连发10条Robot")
-        self.btn_test_burst.setStyleSheet("font-size:11px;padding:4px;background:#E1F5FE;color:#0277BD;")
-        self.btn_test_burst.clicked.connect(self._test_burst_robot)
-        debug_layout.addWidget(self.btn_test_burst)
-
-        debug_group.setLayout(debug_layout)
-        right_layout.addWidget(debug_group)
-
-        # 4. 系统日志
-        log_group = QGroupBox("系统日志")
-        log_layout = QVBoxLayout()
-        self.log_text = QTextEdit()
-        self.log_text.setReadOnly(True)
-        self.log_text.setMinimumHeight(150)
-        log_layout.addWidget(self.log_text)
-        log_group.setLayout(log_layout)
-        right_layout.addWidget(log_group, stretch=1)
+        right_layout.addWidget(target_group)
 
         right_layout.addStretch(0)
-        splitter.addWidget(right_panel)
+        scroll.setWidget(right_widget)
+        h_splitter.addWidget(scroll)
 
-        splitter.setStretchFactor(0, 1)
-        splitter.setStretchFactor(1, 1)
-        splitter.setSizes([600, 500])
+        # 设置主分割比例: 左70% | 右30%
+        h_splitter.setStretchFactor(0, 7)
+        h_splitter.setStretchFactor(1, 3)
+        h_splitter.setSizes([900, 400])
 
-        main_layout.addWidget(splitter)
+        main_layout.addWidget(h_splitter)
 
         # EEG连接状态监控定时器
         self.eeg_check_timer = QTimer(self)
@@ -671,7 +743,7 @@ class Page13Widget(QWidget):
         self.eeg_check_timer.start(1000)
         self._last_packet_time = 0.0
 
-        # 网络发送队列监控定时器 (200ms刷新, 快速发现积压)
+        # 网络发送队列监控定时器
         self.net_check_timer = QTimer(self)
         self.net_check_timer.timeout.connect(self._check_net_status)
         self.net_check_timer.start(200)

@@ -615,7 +615,7 @@ class Ui_MainWindow(QMainWindow):
         self.btn_lef_ssvep.setMaximumSize(QtCore.QSize(16777215, 50))
         self.btn_lef_ssvep.setText("")
         icon_ssvep = QtGui.QIcon()
-        icon_ssvep.addPixmap(QtGui.QPixmap("resources/icons/hacker.png"), QtGui.QIcon.Mode.Normal, QtGui.QIcon.State.Off)
+        icon_ssvep.addPixmap(QtGui.QPixmap("resources/icons/dashboard.png"), QtGui.QIcon.Mode.Normal, QtGui.QIcon.State.Off)
         self.btn_lef_ssvep.setIcon(icon_ssvep)
         self.btn_lef_ssvep.setIconSize(QtCore.QSize(32, 32))
         self.btn_lef_ssvep.setObjectName("btn_lef_ssvep")
@@ -628,7 +628,7 @@ class Ui_MainWindow(QMainWindow):
         self.btn_lef_inference.setText("")
         icon_inf = QtGui.QIcon()
         # 复用 hacher.png 或使用其他图标，这里暂时复用 pikachu.png 表示智能
-        icon_inf.addPixmap(QtGui.QPixmap("resources/icons/pikachu.png"), QtGui.QIcon.Mode.Normal, QtGui.QIcon.State.Off)
+        icon_inf.addPixmap(QtGui.QPixmap("resources/icons/electric.png"), QtGui.QIcon.Mode.Normal, QtGui.QIcon.State.Off)
         self.btn_lef_inference.setIcon(icon_inf)
         self.btn_lef_inference.setIconSize(QtCore.QSize(32, 32))
         self.btn_lef_inference.setObjectName("btn_lef_inference")
@@ -640,7 +640,7 @@ class Ui_MainWindow(QMainWindow):
         self.btn_lef_waveform.setMaximumSize(QtCore.QSize(16777215, 50))
         self.btn_lef_waveform.setText("")
         icon9 = QtGui.QIcon()
-        icon9.addPixmap(QtGui.QPixmap("resources/icons/Wave.png"), QtGui.QIcon.Mode.Normal, QtGui.QIcon.State.Off)
+        icon9.addPixmap(QtGui.QPixmap("resources/icons/display.png"), QtGui.QIcon.Mode.Normal, QtGui.QIcon.State.Off)
         self.btn_lef_waveform.setIcon(icon9)
         self.btn_lef_waveform.setIconSize(QtCore.QSize(32, 32))
         self.btn_lef_waveform.setObjectName("btn_lef_waveform")
@@ -652,7 +652,7 @@ class Ui_MainWindow(QMainWindow):
         self.btn_lef_ar_robot.setMaximumSize(QtCore.QSize(16777215, 50))
         self.btn_lef_ar_robot.setText("")
         icon_ar = QtGui.QIcon()
-        icon_ar.addPixmap(QtGui.QPixmap("resources/icons/store.png"), QtGui.QIcon.Mode.Normal, QtGui.QIcon.State.Off)
+        icon_ar.addPixmap(QtGui.QPixmap("resources/icons/robot.png"), QtGui.QIcon.Mode.Normal, QtGui.QIcon.State.Off)
         self.btn_lef_ar_robot.setIcon(icon_ar)
         self.btn_lef_ar_robot.setIconSize(QtCore.QSize(32, 32))
         self.btn_lef_ar_robot.setObjectName("btn_lef_ar_robot")
@@ -748,15 +748,15 @@ class Ui_MainWindow(QMainWindow):
         self.page_12.setObjectName("page_12")
         self.stackedWidget.addWidget(self.page_12)
 
-        # 新增 Page13: AR-机器人落地实验采集系统
-        self.page_13 = Page13Widget(self.stackedWidget, udp_receiver=self.udp_receiver)
-        self.page_13.setObjectName("page_13")
-        self.stackedWidget.addWidget(self.page_13)
-
-        # 将实时EEG波形显示（page9）放到最后一个索引（索引12）
+        # 将实时EEG波形显示（page9）放到索引11，与按钮和标题对齐
         self.page_9 = Page9Widget(self.stackedWidget, udp_receiver=self.udp_receiver, data_manager=self.data_manager)
         self.page_9.setObjectName("page_9")
         self.stackedWidget.addWidget(self.page_9)
+
+        # 新增 Page13: AR-机器人落地实验采集系统 (索引12)
+        self.page_13 = Page13Widget(self.stackedWidget, udp_receiver=self.udp_receiver)
+        self.page_13.setObjectName("page_13")
+        self.stackedWidget.addWidget(self.page_13)
 
         
         
