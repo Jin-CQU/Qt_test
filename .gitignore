@@ -13,3 +13,5 @@ __pycache__
 
 # 实验配置文件
 /config/*
+
+/resources/*

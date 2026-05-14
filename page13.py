@@ -118,6 +118,8 @@ class UnityRobotBridge(QtCore.QObject):
             self.sock_send = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             self.sock_send.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
             self.sock_send.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            # 绑定到本机局域网IP，确保单播/广播都从该网卡发出
+            self.sock_send.bind(("0.0.0.0", 0))
             # Windows上需要显式设置发送缓冲区大小
             self.sock_send.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 65536)
 
@@ -292,11 +294,14 @@ class UnityRobotBridge(QtCore.QObject):
         payload = self._pack_json(msg)
 
         # 双保险发送: 本地回环 + 全网广播
-        # 1. 本机回环 (确保本机网络调试助手一定能收到)
+        # 1. 本机回环
         self._enqueue(("127.0.0.1", ROBOT_PORT), payload, f"robot/{action}->127.0.0.1")
 
-        # 2. 全网广播 (确保局域网内设备收到)
-        self._enqueue(("255.255.255.255", ROBOT_PORT), payload, f"robot/{action}->broadcast")
+        # 2. 目标设备单播 (192.168.1.20 为机器人/网络调试助手固定IP)
+        # self._enqueue(("192.168.1.20", ROBOT_PORT), payload, f"robot/{action}->192.168.1.20")
+
+        # 3. 全网广播
+        self._enqueue(('<broadcast>', ROBOT_PORT), payload, f"robot/{action}->broadcast")
 
         # 3. 已知的Unity客户端也发一份 (防止广播被防火墙拦截)
         with self.lock:
@@ -379,7 +384,7 @@ class Page13Widget(QWidget):
 
         # 1. 实时EEG波形 (主区域, 占最大空间)
         wave_group = QGroupBox("实时EEG波形 (6通道)")
-        wave_group.setStyleSheet("QGroupBox::title { font-size: 11px; font-weight: bold; }")
+        wave_group.setStyleSheet("QGroupBox { border: 1px solid #E5E5EA; border-radius: 4px; margin-top: 8px; padding-top: 4px; } QGroupBox::title { font-size: 11px; font-weight: 600; color: #1A1A1A; subcontrol-origin: margin; left: 6px; padding: 0 4px; }")
         wave_grid = QGridLayout()
         wave_grid.setContentsMargins(2, 2, 2, 2)
         wave_grid.setSpacing(2)
@@ -393,7 +398,7 @@ class Page13Widget(QWidget):
 
         # 2. 系统日志
         log_group = QGroupBox("系统日志")
-        log_group.setStyleSheet("QGroupBox::title { font-size: 11px; font-weight: bold; }")
+        log_group.setStyleSheet("QGroupBox { border: 1px solid #E5E5EA; border-radius: 4px; margin-top: 8px; padding-top: 4px; } QGroupBox::title { font-size: 11px; font-weight: 600; color: #1A1A1A; subcontrol-origin: margin; left: 6px; padding: 0 4px; }")
         log_layout = QVBoxLayout()
         log_layout.setContentsMargins(2, 2, 2, 2)
         self.log_text = QTextEdit()
@@ -422,7 +427,7 @@ class Page13Widget(QWidget):
 
         # ===== 1. 实验状态 (紧凑) =====
         status_group = QGroupBox("实验状态")
-        status_group.setStyleSheet("QGroupBox::title { font-size: 11px; font-weight: bold; }")
+        status_group.setStyleSheet("QGroupBox { border: 1px solid #E5E5EA; border-radius: 4px; margin-top: 8px; padding-top: 4px; } QGroupBox::title { font-size: 11px; font-weight: 600; color: #1A1A1A; subcontrol-origin: margin; left: 6px; padding: 0 4px; }")
         status_vlayout = QVBoxLayout()
         status_vlayout.setContentsMargins(4, 4, 4, 4)
         status_vlayout.setSpacing(3)
@@ -430,29 +435,29 @@ class Page13Widget(QWidget):
         self.status_trial = QLabel("Trial: -- / --")
         self.status_trial.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.status_trial.setStyleSheet(
-            "font-size:13px;font-weight:bold;padding:3px;background:#f5f5f5;border-radius:3px;"
+            "font-size:13px;font-weight:600;padding:4px;background:#F2F2F7;border-radius:4px;color:#1A1A1A;"
         )
         status_vlayout.addWidget(self.status_trial)
 
         self.status_phase = QLabel("Phase: IDLE")
         self.status_phase.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.status_phase.setStyleSheet(
-            "font-size:16px;font-weight:bold;padding:4px;background:#e3f2fd;"
-            "border:1px solid #2196F3;border-radius:4px;color:#1565C0;"
+            "font-size:16px;font-weight:600;padding:6px;background:#F2F2F7;"
+            "border:1px solid #C7C7CC;border-radius:4px;color:#1A1A1A;"
         )
         status_vlayout.addWidget(self.status_phase)
 
         self.status_target = QLabel("目标: --")
         self.status_target.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.status_target.setStyleSheet(
-            "font-size:11px;padding:2px;background:#e8f5e9;border-radius:2px;"
+            "font-size:11px;padding:3px;background:#F2F2F7;border-radius:3px;color:#1A1A1A;"
         )
         status_vlayout.addWidget(self.status_target)
 
         self.status_freq = QLabel("频率: -- Hz | 相位: --")
         self.status_freq.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.status_freq.setStyleSheet(
-            "font-size:10px;padding:2px;background:#fff3e0;border-radius:2px;color:#E65100;"
+            "font-size:10px;padding:3px;background:#F2F2F7;border-radius:3px;color:#6E6E73;"
         )
         status_vlayout.addWidget(self.status_freq)
 
@@ -461,7 +466,7 @@ class Page13Widget(QWidget):
 
         # ===== 2. 手动控制 (紧凑按钮) =====
         ctrl_group = QGroupBox("手动控制")
-        ctrl_group.setStyleSheet("QGroupBox::title { font-size: 11px; font-weight: bold; }")
+        ctrl_group.setStyleSheet("QGroupBox { border: 1px solid #E5E5EA; border-radius: 4px; margin-top: 8px; padding-top: 4px; } QGroupBox::title { font-size: 11px; font-weight: 600; color: #1A1A1A; subcontrol-origin: margin; left: 6px; padding: 0 4px; }")
         ctrl_layout = QVBoxLayout()
         ctrl_layout.setContentsMargins(4, 4, 4, 4)
         ctrl_layout.setSpacing(4)
@@ -469,7 +474,7 @@ class Page13Widget(QWidget):
         self.btn_start_exp = QPushButton("▶ 开始实验")
         self.btn_start_exp.setMinimumHeight(30)
         self.btn_start_exp.setStyleSheet(
-            "background:#4CAF50;color:white;font-weight:bold;font-size:12px;padding:3px;"
+            "background:#1A1A1A;color:#FFFFFF;font-weight:600;font-size:12px;padding:6px;border-radius:4px;"
         )
         self.btn_start_exp.clicked.connect(self._start_experiment)
         ctrl_layout.addWidget(self.btn_start_exp)
@@ -477,7 +482,7 @@ class Page13Widget(QWidget):
         self.btn_start_trial = QPushButton("▶ 开始下一个Trial")
         self.btn_start_trial.setMinimumHeight(34)
         self.btn_start_trial.setStyleSheet(
-            "background:#2196F3;color:white;font-weight:bold;font-size:13px;padding:3px;"
+            "background:#1A1A1A;color:#FFFFFF;font-weight:600;font-size:13px;padding:6px;border-radius:4px;"
         )
         self.btn_start_trial.clicked.connect(self._start_next_trial)
         self.btn_start_trial.setEnabled(False)
@@ -486,7 +491,7 @@ class Page13Widget(QWidget):
         self.btn_stop_exp = QPushButton("⏹ 停止实验")
         self.btn_stop_exp.setMinimumHeight(30)
         self.btn_stop_exp.setStyleSheet(
-            "background:#f44336;color:white;font-weight:bold;font-size:12px;padding:3px;"
+            "background:#3A3A3C;color:#FFFFFF;font-weight:600;font-size:12px;padding:6px;border-radius:4px;"
         )
         self.btn_stop_exp.clicked.connect(self._stop_experiment)
         self.btn_stop_exp.setEnabled(False)
@@ -496,14 +501,14 @@ class Page13Widget(QWidget):
         robot_layout.setSpacing(4)
         self.btn_robot_start = QPushButton("🤖 启动")
         self.btn_robot_start.setStyleSheet(
-            "background:#FF9800;color:white;font-weight:bold;font-size:10px;padding:2px;"
+            "background:#FFFFFF;color:#1A1A1A;font-weight:500;font-size:10px;padding:4px;border:1px solid #E5E5EA;border-radius:4px;"
         )
         self.btn_robot_start.clicked.connect(lambda: self.bridge.send_robot_command("start", 0.5))
         robot_layout.addWidget(self.btn_robot_start)
 
         self.btn_robot_stop = QPushButton("🛑 停止")
         self.btn_robot_stop.setStyleSheet(
-            "background:#607D8B;color:white;font-weight:bold;font-size:10px;padding:2px;"
+            "background:#FFFFFF;color:#1A1A1A;font-weight:500;font-size:10px;padding:4px;border:1px solid #E5E5EA;border-radius:4px;"
         )
         self.btn_robot_stop.clicked.connect(lambda: self.bridge.send_robot_command("stop"))
         robot_layout.addWidget(self.btn_robot_stop)
@@ -514,33 +519,33 @@ class Page13Widget(QWidget):
 
         # ===== 3. 连接状态 (紧凑 2x2 网格) =====
         conn_group = QGroupBox("连接状态")
-        conn_group.setStyleSheet("QGroupBox::title { font-size: 11px; font-weight: bold; }")
+        conn_group.setStyleSheet("QGroupBox { border: 1px solid #E5E5EA; border-radius: 4px; margin-top: 8px; padding-top: 4px; } QGroupBox::title { font-size: 11px; font-weight: 600; color: #1A1A1A; subcontrol-origin: margin; left: 6px; padding: 0 4px; }")
         conn_grid = QGridLayout()
         conn_grid.setContentsMargins(4, 4, 4, 4)
         conn_grid.setSpacing(3)
 
         self.eeg_status = QLabel("● EEG 等待数据...")
-        self.eeg_status.setStyleSheet("color:gray;font-size:10px;font-weight:bold;")
+        self.eeg_status.setStyleSheet("color:#C7C7CC;font-size:10px;font-weight:600;")
         conn_grid.addWidget(QLabel("EEG:"), 0, 0)
         conn_grid.addWidget(self.eeg_status, 0, 1)
 
         self.unity_status = QLabel("○ Unity 离线")
-        self.unity_status.setStyleSheet("color:gray;font-size:10px;font-weight:bold;")
+        self.unity_status.setStyleSheet("color:#C7C7CC;font-size:10px;font-weight:600;")
         conn_grid.addWidget(QLabel("AR:"), 1, 0)
         conn_grid.addWidget(self.unity_status, 1, 1)
 
         self.robot_status = QLabel("○ 机器人 模拟")
-        self.robot_status.setStyleSheet("color:gray;font-size:10px;font-weight:bold;")
+        self.robot_status.setStyleSheet("color:#C7C7CC;font-size:10px;font-weight:600;")
         conn_grid.addWidget(QLabel("Robot:"), 2, 0)
         conn_grid.addWidget(self.robot_status, 2, 1)
 
         self.net_queue_status = QLabel("队列: 0")
-        self.net_queue_status.setStyleSheet("color:#666;font-size:10px;")
+        self.net_queue_status.setStyleSheet("color:#6E6E73;font-size:10px;")
         conn_grid.addWidget(QLabel("NetBuf:"), 3, 0)
         conn_grid.addWidget(self.net_queue_status, 3, 1)
 
         self.net_seq_status = QLabel("Seq: --")
-        self.net_seq_status.setStyleSheet("color:#666;font-size:10px;")
+        self.net_seq_status.setStyleSheet("color:#6E6E73;font-size:10px;")
         conn_grid.addWidget(QLabel("Seq:"), 4, 0)
         conn_grid.addWidget(self.net_seq_status, 4, 1)
 
@@ -549,7 +554,7 @@ class Page13Widget(QWidget):
 
         # ===== 4. 网络调试 (紧凑) =====
         debug_group = QGroupBox("网络调试")
-        debug_group.setStyleSheet("QGroupBox::title { font-size: 11px; font-weight: bold; }")
+        debug_group.setStyleSheet("QGroupBox { border: 1px solid #E5E5EA; border-radius: 4px; margin-top: 8px; padding-top: 4px; } QGroupBox::title { font-size: 11px; font-weight: 600; color: #1A1A1A; subcontrol-origin: margin; left: 6px; padding: 0 4px; }")
         debug_layout = QVBoxLayout()
         debug_layout.setContentsMargins(4, 4, 4, 4)
         debug_layout.setSpacing(3)
@@ -557,12 +562,12 @@ class Page13Widget(QWidget):
         debug_row1 = QHBoxLayout()
         debug_row1.setSpacing(3)
         self.btn_test_robot_start = QPushButton("Robot Start")
-        self.btn_test_robot_start.setStyleSheet("font-size:10px;padding:2px;")
+        self.btn_test_robot_start.setStyleSheet("background:#FFFFFF;color:#1A1A1A;font-weight:500;font-size:10px;padding:4px;border:1px solid #E5E5EA;border-radius:4px;")
         self.btn_test_robot_start.clicked.connect(lambda: self.bridge.send_robot_command("start", 0.5))
         debug_row1.addWidget(self.btn_test_robot_start)
 
         self.btn_test_robot_stop = QPushButton("Robot Stop")
-        self.btn_test_robot_stop.setStyleSheet("font-size:10px;padding:2px;")
+        self.btn_test_robot_stop.setStyleSheet("background:#FFFFFF;color:#1A1A1A;font-weight:500;font-size:10px;padding:4px;border:1px solid #E5E5EA;border-radius:4px;")
         self.btn_test_robot_stop.clicked.connect(lambda: self.bridge.send_robot_command("stop"))
         debug_row1.addWidget(self.btn_test_robot_stop)
         debug_layout.addLayout(debug_row1)
@@ -570,19 +575,19 @@ class Page13Widget(QWidget):
         debug_row2 = QHBoxLayout()
         debug_row2.setSpacing(3)
         self.btn_test_unity_cue = QPushButton("Unity Cue")
-        self.btn_test_unity_cue.setStyleSheet("font-size:10px;padding:2px;")
+        self.btn_test_unity_cue.setStyleSheet("background:#FFFFFF;color:#1A1A1A;font-weight:500;font-size:10px;padding:4px;border:1px solid #E5E5EA;border-radius:4px;")
         self.btn_test_unity_cue.clicked.connect(lambda: self.bridge.send_experiment_command("cue", 0, 0.0))
         debug_row2.addWidget(self.btn_test_unity_cue)
 
         self.btn_test_unity_stim = QPushButton("Unity Stim")
-        self.btn_test_unity_stim.setStyleSheet("font-size:10px;padding:2px;")
+        self.btn_test_unity_stim.setStyleSheet("background:#FFFFFF;color:#1A1A1A;font-weight:500;font-size:10px;padding:4px;border:1px solid #E5E5EA;border-radius:4px;")
         self.btn_test_unity_stim.clicked.connect(lambda: self.bridge.send_experiment_command("stim", 0, 5.0))
         debug_row2.addWidget(self.btn_test_unity_stim)
         debug_layout.addLayout(debug_row2)
 
         self.btn_test_burst = QPushButton("🚀 压力测试: 连发10条")
         self.btn_test_burst.setStyleSheet(
-            "font-size:10px;padding:2px;background:#E1F5FE;color:#0277BD;"
+            "background:#F2F2F7;color:#1A1A1A;font-weight:500;font-size:10px;padding:4px;border:1px solid #E5E5EA;border-radius:4px;"
         )
         self.btn_test_burst.clicked.connect(self._test_burst_robot)
         debug_layout.addWidget(self.btn_test_burst)
@@ -592,7 +597,7 @@ class Page13Widget(QWidget):
 
         # ===== 5. 被试信息 (紧凑 1行) =====
         info_group = QGroupBox("被试信息")
-        info_group.setStyleSheet("QGroupBox::title { font-size: 11px; font-weight: bold; }")
+        info_group.setStyleSheet("QGroupBox { border: 1px solid #E5E5EA; border-radius: 4px; margin-top: 8px; padding-top: 4px; } QGroupBox::title { font-size: 11px; font-weight: 600; color: #1A1A1A; subcontrol-origin: margin; left: 6px; padding: 0 4px; }")
         info_hlayout = QHBoxLayout()
         info_hlayout.setContentsMargins(4, 4, 4, 4)
         info_hlayout.setSpacing(4)
@@ -604,13 +609,13 @@ class Page13Widget(QWidget):
         info_hlayout.addWidget(self.name_input)
 
         self.path_label = QLabel(self._default_storage_path())
-        self.path_label.setStyleSheet("background:#f0f0f0;padding:2px;border:1px solid #ccc;font-size:10px;")
+        self.path_label.setStyleSheet("background:#F2F2F7;padding:3px;border:1px solid #E5E5EA;border-radius:3px;font-size:10px;color:#1A1A1A;")
         self.path_label.setWordWrap(True)
         info_hlayout.addWidget(self.path_label, 1)
 
         browse_btn = QPushButton("浏览...")
         browse_btn.setMaximumWidth(50)
-        browse_btn.setStyleSheet("font-size:10px;padding:2px;")
+        browse_btn.setStyleSheet("background:#FFFFFF;color:#1A1A1A;font-weight:500;font-size:10px;padding:4px;border:1px solid #E5E5EA;border-radius:4px;")
         browse_btn.clicked.connect(self._browse_path)
         info_hlayout.addWidget(browse_btn)
 
@@ -619,7 +624,7 @@ class Page13Widget(QWidget):
 
         # ===== 6. 实验参数 (紧凑 1行) =====
         param_group = QGroupBox("实验参数 (秒)")
-        param_group.setStyleSheet("QGroupBox::title { font-size: 11px; font-weight: bold; }")
+        param_group.setStyleSheet("QGroupBox { border: 1px solid #E5E5EA; border-radius: 4px; margin-top: 8px; padding-top: 4px; } QGroupBox::title { font-size: 11px; font-weight: 600; color: #1A1A1A; subcontrol-origin: margin; left: 6px; padding: 0 4px; }")
         param_hlayout = QHBoxLayout()
         param_hlayout.setContentsMargins(4, 4, 4, 4)
         param_hlayout.setSpacing(6)
@@ -660,7 +665,7 @@ class Page13Widget(QWidget):
 
         # ===== 7. 目标配置 (紧凑表格) =====
         target_group = QGroupBox("目标配置")
-        target_group.setStyleSheet("QGroupBox::title { font-size: 11px; font-weight: bold; }")
+        target_group.setStyleSheet("QGroupBox { border: 1px solid #E5E5EA; border-radius: 4px; margin-top: 8px; padding-top: 4px; } QGroupBox::title { font-size: 11px; font-weight: 600; color: #1A1A1A; subcontrol-origin: margin; left: 6px; padding: 0 4px; }")
         target_layout = QVBoxLayout()
         target_layout.setContentsMargins(4, 4, 4, 4)
         target_layout.setSpacing(3)
@@ -673,7 +678,7 @@ class Page13Widget(QWidget):
         self.target_table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectionBehavior.SelectRows)
         self.target_table.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers)
         self.target_table.setMaximumHeight(140)
-        self.target_table.setStyleSheet("QTableWidget { font-size: 10px; }")
+        self.target_table.setStyleSheet("QTableWidget { font-size: 10px; border: 1px solid #E5E5EA; gridline-color: #E5E5EA; } QTableWidget::item { padding: 2px; } QHeaderView::section { background: #F2F2F7; padding: 4px; border: 1px solid #E5E5EA; font-weight: 600; }")
         self.target_table.verticalHeader().setDefaultSectionSize(22)
 
         self.target_table.setRowCount(len(DEFAULT_TARGET_CONFIGS))
@@ -713,12 +718,12 @@ class Page13Widget(QWidget):
         target_layout.addWidget(self.target_table)
 
         self.total_label = QLabel("总计: 80 trials")
-        self.total_label.setStyleSheet("font-weight:bold;color:#0066cc;font-size:10px;padding:2px;")
+        self.total_label.setStyleSheet("font-weight:600;color:#1A1A1A;font-size:10px;padding:3px;")
         target_layout.addWidget(self.total_label)
 
         send_cfg_btn = QPushButton("📡 发送频率配置")
         send_cfg_btn.setStyleSheet(
-            "background:#2196F3;color:white;font-weight:bold;font-size:11px;padding:3px;"
+            "background:#1A1A1A;color:#FFFFFF;font-weight:600;font-size:11px;padding:6px;border-radius:4px;"
         )
         send_cfg_btn.clicked.connect(self._send_target_config_to_unity)
         target_layout.addWidget(send_cfg_btn)
@@ -775,29 +780,30 @@ class Page13Widget(QWidget):
         elapsed = time.time() - self._last_packet_time
         if self._last_packet_time > 0 and elapsed < 3.0:
             self.eeg_status.setText(f"● EEG 在线 (延迟 {elapsed:.2f}s)")
-            self.eeg_status.setStyleSheet("color:green;font-weight:bold;")
+            self.eeg_status.setStyleSheet("color:#1A1A1A;font-weight:600;")
         elif self._last_packet_time > 0:
             self.eeg_status.setText(f"○ EEG 断连 ({elapsed:.1f}s 无数据)")
-            self.eeg_status.setStyleSheet("color:red;font-weight:bold;")
+            self.eeg_status.setStyleSheet("color:#C7C7CC;font-weight:600;")
         else:
             self.eeg_status.setText("○ EEG 等待数据...")
-            self.eeg_status.setStyleSheet("color:gray;font-weight:bold;")
+            self.eeg_status.setStyleSheet("color:#C7C7CC;font-weight:600;")
 
     # ================= Unity/机器人状态回调 =================
     def _on_unity_status_changed(self, count, status):
         if count > 0:
             self.unity_status.setText(f"● Unity 在线 ({count} clients)")
-            self.unity_status.setStyleSheet("color:green;font-weight:bold;")
+            self.unity_status.setStyleSheet("color:#1A1A1A;font-weight:600;")
         else:
             self.unity_status.setText("○ Unity 离线")
-            self.unity_status.setStyleSheet("color:gray;font-weight:bold;")
+            self.unity_status.setStyleSheet("color:#C7C7CC;font-weight:600;")
 
     def _check_net_status(self):
         """更新网络发送队列状态 (200ms周期)"""
         qsize = self.bridge.send_queue.qsize()
-        color = "green" if qsize < 5 else ("orange" if qsize < 20 else "red")
+        color = "#1A1A1A" if qsize < 5 else ("#48484A" if qsize < 20 else "#1A1A1A")
+        weight = "400" if qsize < 20 else "600"
         self.net_queue_status.setText(f"发送队列: {qsize}")
-        self.net_queue_status.setStyleSheet(f"color:{color};font-size:11px;")
+        self.net_queue_status.setStyleSheet(f"color:{color};font-size:11px;font-weight:{weight};")
         self.net_seq_status.setText(f"最后Seq: {self.bridge.get_last_seq()}")
 
     def _test_burst_robot(self):
@@ -984,7 +990,7 @@ class Page13Widget(QWidget):
 
         # 【关键】发送机器人启动指令
         speed = 0.5  # 默认速度
-        self.bridge.send_robot_command("start", speed)
+        self.bridge.send_robot_command("start", 0.5)
 
         # 发送Mark
         self.send_marker.emit(f"trial_{self.current_trial + 1}_stim", {
@@ -1119,19 +1125,19 @@ class Page13Widget(QWidget):
     def _update_status_display(self):
         """更新状态显示"""
         phase_colors = {
-            "IDLE": ("#9e9e9e", "#f5f5f5"),
-            "READY": ("#2196F3", "#e3f2fd"),
-            "CUE": ("#FF9800", "#fff3e0"),
-            "STIM": ("#4CAF50", "#e8f5e9"),
-            "REST": ("#607D8B", "#eceff1"),
-            "FINISHED": ("#9C27B0", "#f3e5f5"),
+            "IDLE":     ("#C7C7CC", "#F7F7F8"),
+            "READY":    ("#8E8E93", "#F2F2F7"),
+            "CUE":      ("#636366", "#E5E5EA"),
+            "STIM":     ("#1A1A1A", "#E5E5EA"),
+            "REST":     ("#AEAEB2", "#F2F2F7"),
+            "FINISHED": ("#48484A", "#F2F2F7"),
         }
-        border_color, bg_color = phase_colors.get(self.phase, ("#9e9e9e", "#f5f5f5"))
+        border_color, bg_color = phase_colors.get(self.phase, ("#C7C7CC", "#F7F7F8"))
 
         self.status_phase.setText(f"Phase: {self.phase}")
         self.status_phase.setStyleSheet(
-            f"font-size:22px;font-weight:bold;padding:10px;background:{bg_color};"
-            f"border:2px solid {border_color};border-radius:8px;color:{border_color};"
+            f"font-size:22px;font-weight:600;padding:10px;background:{bg_color};"
+            f"border:1px solid {border_color};border-radius:6px;color:#1A1A1A;"
         )
 
         if self.is_experiment_running:

@@ -45,6 +45,9 @@ class Ui_MainWindow(QMainWindow):
         # 然后设置UI
         self.setupUi(self)
         
+        # 设置窗口图标
+        self.setWindowIcon(QtGui.QIcon("resources/icons/virtual-reality.png"))
+        
         # 连接 Page11 信号 (解耦的关键!)
         if hasattr(self, 'page_11'):
             self.page_11.request_record.connect(self.handle_record_request)
@@ -407,7 +410,7 @@ class Ui_MainWindow(QMainWindow):
         self.verticalLayout_4.setObjectName("verticalLayout_4")
         self.logo_image = QtWidgets.QLabel(parent=self.top_left)
         self.logo_image.setText("")
-        self.logo_image.setPixmap(QtGui.QPixmap("resources/icons/pikachu.png"))
+        self.logo_image.setPixmap(QtGui.QPixmap("resources/icons/bci.png"))
         self.logo_image.setScaledContents(True)
         self.logo_image.setObjectName("logo_image")
         self.verticalLayout_4.addWidget(self.logo_image)
