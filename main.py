@@ -918,34 +918,34 @@ class Ui_MainWindow(QMainWindow):
             self.proj_title.setText("N Back (1)")
         elif current_index == 3:
             self.btn_lef_exit.setStyleSheet(selected_style)
-            self.proj_title.setText("N Back (2), 按下【Start Sequence】，同时开始记录脑电信号")
+            self.proj_title.setText("N Back (2)")
         elif current_index == 4:
             self.btn_lef_stroop.setStyleSheet(selected_style)
-            self.proj_title.setText("Stroop Test, 按下【Start Stroop】，同时开始记录脑电信号")
+            self.proj_title.setText("Stroop Test")
         elif current_index == 5:
             self.btn_lef_ma.setStyleSheet(selected_style)
-            self.proj_title.setText("Mental Arithmetic, 按下【Start Calculation】，同时开始记录脑电信号")
+            self.proj_title.setText("Mental Arithmetic")
         elif current_index == 6:
             self.btn_lef_mi_lower.setStyleSheet(selected_style)
-            self.proj_title.setText("Motor Imagery(Lower Limb), 按下【开始实验】，同时开始记录脑电信号")
+            self.proj_title.setText("Motor Imagery(Lower Limb)")
         elif current_index == 7:
             self.btn_lef_mi_upper.setStyleSheet(selected_style)
-            self.proj_title.setText("Motor Imagery(Upper Limb), 按下【开始实验】，同时开始记录脑电信号")
+            self.proj_title.setText("Motor Imagery(Upper Limb)")
         elif current_index == 8:
             self.btn_lef_eog.setStyleSheet(selected_style)
-            self.proj_title.setText("眼电信号采集实验, 按下【开始实验】，同时开始记录眼电信号")
+            self.proj_title.setText("眼电实验")
         elif current_index == 9:
             self.btn_lef_ssvep.setStyleSheet(selected_style)
-            self.proj_title.setText("SSVEP实验, 稳态视觉诱发电位实验")
+            self.proj_title.setText("SSVEP实验")
         elif current_index == 10:
             self.btn_lef_inference.setStyleSheet(selected_style)
-            self.proj_title.setText("PC端实时SSVEP推理, AR/Robot联动控制")
+            self.proj_title.setText("实时推理")
         elif current_index == 11:
             self.btn_lef_waveform.setStyleSheet(selected_style)
-            self.proj_title.setText("实时EEG波形显示, 监控EEG数据接收状态")
+            self.proj_title.setText("数据可视化")
         elif current_index == 12:
             self.btn_lef_ar_robot.setStyleSheet(selected_style)
-            self.proj_title.setText("AR-机器人落地实验采集, 手动控制Trial + 统一调度AR与机器人")
+            self.proj_title.setText("AR-SSVEP实验数据采集")
         # elif current_index == 11:
         #     self.btn_lef_config.setStyleSheet(selected_style)
         #     self.proj_title.setText("系统配置, 设置网络、存储和显示参数")

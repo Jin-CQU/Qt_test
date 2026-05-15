@@ -1,18 +1,30 @@
 """
-page13.py - AR-机器人落地实验采集系统 (v2)
+page13.py - AR-机器人落地实验采集系统 (v2.2)
 
 设计原则:
 1. Unity端只负责被动显示 (接收指令→显示/闪烁)，不做数据采集
 2. 数据采集完全由Python上位机负责 (DataManager)
 3. 每个目标(Forward/Right/Back/Left)独立配置频率+相位+Trial数
-4. 实验流程由上位机手动控制 (Cue→Stim→Rest)
+4. 实验流程简化: 每个Trial仅需一次点击(或空格键)，自动完成 Cue→Stim→Ready
+5. 机器人通过平板App手动控制，上位机通过 cue_duration >= robot_delay 保证同步
 
 通信拓扑:
     ESP32 ──UDP──→ Python上位机 (page13)
                         │
                         ├──→ Unity AR (端口40400): 阶段控制指令 + 频率配置
-                        ├──→ 机器人 (端口31001广播): 启停指令
+                        ├──→ 机器人 (平板App手动控制，上位机不做直接控制)
                         └──→ DataManager: EEG数据 + 事件Mark → 落盘
+
+实验流程 (per trial):
+    T0: 操作员点击"开始下一个Trial"(或按空格) + 同步按平板前进键
+        → 上位机发送 Cue 指令，记录 trial_cue 标记
+    T0 + cue_duration: Cue结束 (cue_duration >= robot_delay)
+        → 上位机自动发送 Stim 指令，记录 trial_stim + robot_start_moving 标记
+        → 此时机器人已开始移动，SSVEP闪烁与移动同步
+    T0 + cue_duration + stim_duration: Stim结束
+        → 上位机发送 Rest 指令停止闪烁，记录 trial_stim_end 标记
+        → 进入 READY 状态，提示操作员按平板停止按钮
+    操作员按平板停止 + 准备好后 → 开始下一个Trial
 
 Unity指令 (BCIClient兼容):
     {"type":"config", "targets":[{"label":"Forward","freq":8.0,"phase":0.0},...]}
@@ -20,7 +32,7 @@ Unity指令 (BCIClient兼容):
     {"type":"command", "action":"Forward|Left|Right|Back"}  (兼容实时推理模式)
 
 作者: Auto-generated for journal experiment
-日期: 2026-05-09
+日期: 2026-05-14 (v2.2: 简化操作流程，删除R/S键标记，一键启动Trial)
 """
 
 import time
@@ -64,6 +76,7 @@ DEFAULT_TARGET_CONFIGS = [
 DEFAULT_CUE_DURATION = 2.0
 DEFAULT_STIM_DURATION = 5.0
 DEFAULT_REST_DURATION = 2.0
+DEFAULT_ROBOT_DELAY = 2.0   # 机器人从接收指令到实际运动的延迟 (秒)
 
 
 # ================= Unity/机器人通信桥 (v2 重构) =================
@@ -349,8 +362,10 @@ class Page13Widget(QWidget):
         self.cue_timer.timeout.connect(self._on_cue_end)
         self.stim_timer = QTimer(self)
         self.stim_timer.timeout.connect(self._on_stim_end)
+        # rest_timer 保留但不再使用自动REST流程（stim结束后直接进入READY等待手动触发）
         self.rest_timer = QTimer(self)
-        self.rest_timer.timeout.connect(self._on_rest_end)
+
+        # 注意: 机器人通过平板App手动控制，上位机只负责视觉同步与标记
 
         # 通信桥
         self.bridge = UnityRobotBridge()
@@ -446,6 +461,15 @@ class Page13Widget(QWidget):
             "border:1px solid #C7C7CC;border-radius:4px;color:#1A1A1A;"
         )
         status_vlayout.addWidget(self.status_phase)
+
+        self.status_robot_cue = QLabel("")
+        self.status_robot_cue.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.status_robot_cue.setStyleSheet(
+            "font-size:11px;font-weight:600;padding:4px;"
+            "background:#FFF3CD;border:1px solid #FFC107;border-radius:4px;color:#856404;"
+        )
+        self.status_robot_cue.setVisible(False)
+        status_vlayout.addWidget(self.status_robot_cue)
 
         self.status_target = QLabel("目标: --")
         self.status_target.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -659,8 +683,23 @@ class Page13Widget(QWidget):
         param_hlayout.addWidget(QLabel("Rest:"))
         param_hlayout.addWidget(self.rest_spin)
 
+        self.robot_delay_spin = QDoubleSpinBox()
+        self.robot_delay_spin.setRange(0.0, 5.0)
+        self.robot_delay_spin.setDecimals(1)
+        self.robot_delay_spin.setSingleStep(0.1)
+        self.robot_delay_spin.setValue(DEFAULT_ROBOT_DELAY)
+        self.robot_delay_spin.setSuffix("s")
+        self.robot_delay_spin.setMaximumWidth(70)
+        self.robot_delay_spin.setToolTip("机器人从接收指令到实际运动的延迟")
+        param_hlayout.addWidget(QLabel("机器人延迟:"))
+        param_hlayout.addWidget(self.robot_delay_spin)
+
         param_hlayout.addStretch(1)
         param_group.setLayout(param_hlayout)
+
+        # CUE时长必须 >= 机器人延迟，确保Stim开始时机器人已在移动
+        self.cue_spin.setMinimum(self.robot_delay_spin.value())
+        self.robot_delay_spin.valueChanged.connect(self._on_robot_delay_changed)
         right_layout.addWidget(param_group)
 
         # ===== 7. 目标配置 (紧凑表格) =====
@@ -877,6 +916,17 @@ class Page13Widget(QWidget):
         self.btn_stop_exp.setEnabled(True)
         self.btn_start_trial.setEnabled(True)
         self._update_status_display()
+        self.update_context.emit({"phase": "ready", "config": {
+            "participant": name,
+            "type": "ar_robot_ssvep",
+            "params": {
+                "cue_duration": self.cue_spin.value(),
+                "stim_duration": self.stim_spin.value(),
+                "rest_duration": self.rest_spin.value(),
+                "trial_sequence": self.trial_sequence,
+                "target_configs": configs
+            }
+        }})
 
         # 先设置实验控制模式，防止BCIClient自动干预视觉
         self.bridge.send_experiment_command("init", -1, 0.0)
@@ -921,14 +971,21 @@ class Page13Widget(QWidget):
 
         self._log("=" * 40)
         self._log(f"实验开始 | 被试: {name} | Trials: {self.total_trials}")
-        self._log("请点击【开始下一个Trial】启动第一个Trial")
+        self._log("请点击【开始下一个Trial】或按【空格键】启动第一个Trial")
+        self._log("每个Trial开始时，请同步按下平板App的前进键")
         self._log("=" * 40)
 
     def _start_next_trial(self):
-        """手动触发: 开始下一个Trial (Cue阶段)"""
+        """开始下一个Trial (一键操作)。
+
+        操作员点击按钮(或按空格)的同时按下平板App前进键，记为T0。
+        T0: 发送Cue指令，机器人指令发出(利用cue_duration >= robot_delay保证同步)
+        T0 + cue_duration: Cue结束，自动发送Stim指令，SSVEP闪烁开始
+        由于 cue_duration >= robot_delay，此时机器人已开始移动，实现移动中采集。
+        """
         if not self.is_experiment_running:
             return
-        if self.phase not in ("READY", "REST"):
+        if self.phase != "READY":
             self._log(f"错误: 当前Phase={self.phase}，无法开始新Trial")
             return
         if self.current_trial >= self.total_trials:
@@ -945,10 +1002,10 @@ class Page13Widget(QWidget):
         self.phase = "CUE"
         self._update_status_display()
 
-        # 发送Cue指令给Unity (由StimulusUdpController处理视觉)
+        # 发送Cue指令给Unity (显示目标提示，不闪烁)
         self.bridge.send_experiment_command("cue", target_idx, 0.0)
 
-        # 发送Mark
+        # 发送 trial_start / cue 标记 (T0时刻)
         self.send_marker.emit(f"trial_{self.current_trial + 1}_cue", {
             "trial": self.current_trial + 1,
             "target_idx": target_idx,
@@ -958,17 +1015,24 @@ class Page13Widget(QWidget):
         })
         self.update_context.emit({"trial": self.current_trial + 1, "phase": "cue"})
 
-        self._log(f"Trial {self.current_trial + 1}/{self.total_trials} | CUE | 目标: {label} ({freq}Hz, φ={phase})")
+        cue_dur = self.cue_spin.value()
+        robot_delay = self.robot_delay_spin.value()
+        self._log(f"Trial {self.current_trial + 1}/{self.total_trials} | CUE开始({cue_dur}s) | 目标: {label} ({freq}Hz, φ={phase})")
+        self._log(f"  ⚡ 请同步按下平板前进键 | 机器人约 {robot_delay:.1f}s 后开始运动 | CUE结束后STIM自动启动")
 
-        # 禁用Trial按钮直到当前Trial完成
+        # 禁用Trial按钮直到当前Trial的STIM阶段结束
         self.btn_start_trial.setEnabled(False)
 
         # 启动Cue计时器
-        cue_ms = int(self.cue_spin.value() * 1000)
+        cue_ms = int(cue_dur * 1000)
         self.cue_timer.start(cue_ms)
 
     def _on_cue_end(self):
-        """Cue结束 → 进入Stim阶段"""
+        """Cue结束 → 自动进入Stim阶段。
+
+        由于 cue_duration >= robot_delay，此时机器人已经开始移动或即将移动。
+        立即发送Stim指令，使SSVEP闪烁与机器人移动状态重合。
+        """
         self.cue_timer.stop()
         if not self.is_experiment_running:
             return
@@ -979,70 +1043,51 @@ class Page13Widget(QWidget):
         freq = cfg["freq"]
         label = cfg["label"]
         stim_duration = self.stim_spin.value()
+        robot_delay = self.robot_delay_spin.value()
 
         self.phase = "STIM"
         self._update_status_display()
 
-        # 发送Stim指令给Unity
+        # 发送Stim指令给Unity (开始闪烁)
         self.bridge.send_experiment_command("stim", target_idx, stim_duration)
-        # 兼容模式: 发送一个无效command让BCIClient回到Connected状态 (所有目标闪烁)
-        # TODO: Unity端增加experiment_control支持后，此行可删除
 
-        # 【关键】发送机器人启动指令
-        speed = 0.5  # 默认速度
-        self.bridge.send_robot_command("start", 0.5)
-
-        # 发送Mark
+        # 发送Stim标记
         self.send_marker.emit(f"trial_{self.current_trial + 1}_stim", {
             "trial": self.current_trial + 1,
             "target_idx": target_idx,
             "label": label,
             "frequency": freq,
-            "robot_speed": speed
         })
         self.update_context.emit({"trial": self.current_trial + 1, "phase": "stim"})
 
-        self._log(f"Trial {self.current_trial + 1} | STIM开始 | 机器人启动 (speed={speed})")
+        # 机器人开始移动的估算标记 (基于 trial_cue + robot_delay)
+        self.send_marker.emit(f"trial_{self.current_trial + 1}_robot_start_moving", {
+            "trial": self.current_trial + 1,
+            "estimated": True,
+            "robot_delay": robot_delay,
+            "note": "基于操作员同步操作时刻 + robot_delay 估算"
+        })
+
+        self._log(f"Trial {self.current_trial + 1} | STIM开始 | SSVEP闪烁({freq}Hz) | 机器人预计已开始运动")
 
         # 启动Stim计时器
         self.stim_timer.start(int(stim_duration * 1000))
 
     def _on_stim_end(self):
-        """Stim结束 → 进入Rest阶段"""
+        """Stim结束 → 发送Rest指令停止闪烁 → 进入READY等待下一个Trial。"""
         self.stim_timer.stop()
         if not self.is_experiment_running:
             return
 
-        # 发送Mark (stim_end)
-        self.send_marker.emit(f"trial_{self.current_trial + 1}_stim_end", {
-            "trial": self.current_trial + 1
+        trial_num = self.current_trial + 1
+
+        # 发送Stim结束标记
+        self.send_marker.emit(f"trial_{trial_num}_stim_end", {
+            "trial": trial_num
         })
 
-        # 【关键】发送机器人停止指令
-        self.bridge.send_robot_command("stop")
-
-        self.phase = "REST"
-        self._update_status_display()
-
-        # 发送Rest指令给Unity
+        # 发送Rest指令给Unity，停止闪烁
         self.bridge.send_experiment_command("rest")
-
-        # 发送Mark
-        self.send_marker.emit(f"trial_{self.current_trial + 1}_rest", {
-            "trial": self.current_trial + 1
-        })
-        self.update_context.emit({"trial": self.current_trial + 1, "phase": "rest"})
-
-        self._log(f"Trial {self.current_trial + 1} | STIM结束 | 机器人停止 | REST开始")
-
-        # 启动Rest计时器
-        self.rest_timer.start(int(self.rest_spin.value() * 1000))
-
-    def _on_rest_end(self):
-        """Rest结束 → 等待下一个Trial"""
-        self.rest_timer.stop()
-        if not self.is_experiment_running:
-            return
 
         self.current_trial += 1
 
@@ -1053,8 +1098,11 @@ class Page13Widget(QWidget):
         self.phase = "READY"
         self._update_status_display()
         self.btn_start_trial.setEnabled(True)
+        self.update_context.emit({"trial": self.current_trial + 1, "phase": "ready"})
 
-        self._log(f"Trial {self.current_trial} 完成。请点击【开始下一个Trial】继续")
+        self._log(f"Trial {trial_num} 完成。请按平板停止按钮停止机器人，辅助被试回起点/转身")
+        self._log(f"  准备好后，请点击【开始下一个Trial】或按【空格键】继续")
+
 
     def _finish_experiment(self):
         """完成所有Trial"""
@@ -1145,6 +1193,31 @@ class Page13Widget(QWidget):
         else:
             self.status_trial.setText("Trial: -- / --")
 
+        # 操作提示
+        if self.phase == "CUE":
+            self.status_robot_cue.setText("⚡ 请同步按下平板前进键")
+            self.status_robot_cue.setStyleSheet(
+                "font-size:11px;font-weight:600;padding:4px;"
+                "background:#FFF3CD;border:1px solid #FFC107;border-radius:4px;color:#856404;"
+            )
+            self.status_robot_cue.setVisible(True)
+        elif self.phase == "STIM":
+            self.status_robot_cue.setText("🏃 SSVEP闪烁 + 机器人运动中")
+            self.status_robot_cue.setStyleSheet(
+                "font-size:11px;font-weight:600;padding:4px;"
+                "background:#D4EDDA;border:1px solid #28A745;border-radius:4px;color:#155724;"
+            )
+            self.status_robot_cue.setVisible(True)
+        elif self.phase == "READY" and self.current_trial > 0:
+            self.status_robot_cue.setText("⚠ Trial完成 | 请按平板停止按钮 | 准备好后按空格继续")
+            self.status_robot_cue.setStyleSheet(
+                "font-size:11px;font-weight:600;padding:4px;"
+                "background:#FFF3CD;border:1px solid #FFC107;border-radius:4px;color:#856404;"
+            )
+            self.status_robot_cue.setVisible(True)
+        else:
+            self.status_robot_cue.setVisible(False)
+
         if self.phase in ("CUE", "STIM") and self.current_trial < len(self.trial_sequence):
             idx = self.trial_sequence[self.current_trial]
             configs = self._get_target_configs()
@@ -1156,6 +1229,12 @@ class Page13Widget(QWidget):
             self.status_freq.setText("频率: -- Hz | 相位: --")
 
     # ================= 工具方法 =================
+    def _on_robot_delay_changed(self, value: float):
+        """机器人延迟改变时，自动调整cue时长最小值，确保cue >= robot_delay"""
+        self.cue_spin.setMinimum(value)
+        if self.cue_spin.value() < value:
+            self.cue_spin.setValue(value)
+
     def _log(self, msg: str):
         timestamp = datetime.now().strftime("%H:%M:%S")
         self.log_text.append(f"[{timestamp}] {msg}")
@@ -1195,6 +1274,27 @@ class Page13Widget(QWidget):
                 json.dump(config, f, indent=2, ensure_ascii=False)
         except Exception as e:
             self._log(f"保存路径到配置文件失败: {e}")
+
+    # ================= 机器人手动触发标记系统 =================
+    def keyPressEvent(self, event):
+        """
+        空格键 = 开始下一个Trial（当按钮可用时）。
+
+        注意: 当焦点在输入控件(QLineEdit/QSpinBox)上时正常透传按键，
+        避免干扰被试姓名、参数输入等操作。
+        """
+        focus_widget = self.focusWidget()
+        if isinstance(focus_widget, (QLineEdit, QSpinBox, QDoubleSpinBox)):
+            super().keyPressEvent(event)
+            return
+
+        key = event.key()
+
+        if key == Qt.Key.Key_Space:
+            if self.btn_start_trial.isEnabled():
+                self._start_next_trial()
+        else:
+            super().keyPressEvent(event)
 
     def closeEvent(self, event):
         self.bridge.stop()
