@@ -776,7 +776,7 @@ class Ui_MainWindow(QMainWindow):
         self.stackedWidget.addWidget(self.page_9)
 
         # 新增 Page13: AR-机器人落地实验采集系统 (索引12)
-        self.page_13 = Page13Widget(self.stackedWidget, udp_receiver=self.udp_receiver)
+        self.page_13 = Page13Widget(self.stackedWidget, udp_receiver=self.udp_receiver, imu_receiver=self.imu_receiver)
         self.page_13.setObjectName("page_13")
         self.stackedWidget.addWidget(self.page_13)
 

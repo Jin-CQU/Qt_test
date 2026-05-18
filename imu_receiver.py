@@ -11,7 +11,7 @@ IMU UDP数据接收模块
   IMU数据:  N × 48 bytes (hw_ts: uint64, acc[3]: float, gyr[3]: float, gnt[3]: float, reserved: float)
   CRC-8:    多项式 0xD5
 """
-
+import time
 import socket
 import threading
 import struct
@@ -48,6 +48,10 @@ class UdpImuReceiver(QObject):
         self.running = False
         self.packet_count = 0
         self.logger = logging.getLogger('UdpImuReceiver')
+
+        # 时间同步: 第一个包建立 sync_offset，将 Unity 时间转换为 PC 系统时间
+        self.sync_offset = 0.0
+        self.synced = False
 
         # CRC-8 校验表 (多项式 0xD5，与Unity端一致)
         self._crc_table = self._init_crc_table()
@@ -131,6 +135,16 @@ class UdpImuReceiver(QObject):
                 packets = self._parse_imu_packet(data)
 
                 if packets:
+                    # 时间同步: 第一个包建立 sync_offset = PC系统时间 - Unity时间
+                    if not self.synced:
+                        self.sync_offset = time.time() - packets[0]['unity_ts']
+                        self.synced = True
+                        self.logger.info(f"IMU时间同步已建立，偏移量: {self.sync_offset:.6f}s")
+
+                    # 给每个 packet 附加 PC 系统时间戳
+                    for pkt in packets:
+                        pkt['system_ts'] = pkt['unity_ts'] + self.sync_offset
+
                     self.packet_count += 1
                     self.imu_data_received.emit(packets)
 

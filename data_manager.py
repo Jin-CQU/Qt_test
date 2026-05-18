@@ -195,7 +195,7 @@ class DataManager(QObject):
             self.imu_file = open(path, 'w', newline='', encoding='utf-8')
             self.imu_writer = csv.writer(self.imu_file)
             self.imu_writer.writerow([
-                "UnityTimestamp", "HW_Timestamp", "AccX", "AccY", "AccZ",
+                "SystemTimestamp", "UnityTimestamp", "HW_Timestamp", "AccX", "AccY", "AccZ",
                 "GyrX", "GyrY", "GyrZ", "GntX", "GntY", "GntZ", "Mark"
             ])
             print(f"[DataManager] IMU文件已创建: {path}")
@@ -275,6 +275,7 @@ class DataManager(QObject):
         try:
             for pkt in packets:
                 row = [
+                    f"{pkt.get('system_ts', pkt['unity_ts']):.6f}",
                     f"{pkt['unity_ts']:.6f}",
                     str(pkt['hw_ts']),
                     f"{pkt['acc'][0]:.4f}",

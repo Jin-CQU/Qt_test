@@ -387,9 +387,10 @@ class Page13Widget(QWidget):
     send_marker = pyqtSignal(str, dict)
     update_context = pyqtSignal(dict)
 
-    def __init__(self, parent=None, udp_receiver=None):
+    def __init__(self, parent=None, udp_receiver=None, imu_receiver=None):
         super().__init__(parent)
         self.udp_receiver = udp_receiver
+        self.imu_receiver = imu_receiver
 
         # 实验状态
         self.phase = "IDLE"  # IDLE / READY / CUE / STIM / REST / FINISHED
@@ -414,10 +415,13 @@ class Page13Widget(QWidget):
         self.bridge.log_message.connect(self._log)
 
         # 波形显示
-        self.plots: Dict[int, OptimizedChannelPlot] = {}
+        self.plots: Dict[int, OptimizedChannelPlot] = {}      # EEG波形
+        self.imu_plots: Dict[int, OptimizedChannelPlot] = {}  # IMU波形
+        self._imu_labels = ["AccX", "AccY", "AccZ", "GyrX", "GyrY", "GyrZ", "GntX", "GntY", "GntZ"]
 
         self._setup_ui()
         self._connect_data_stream()
+        self._connect_imu_stream()
         self.bridge.start()
 
     # ================= UI 构建 =================
@@ -438,9 +442,17 @@ class Page13Widget(QWidget):
 
         v_splitter = QSplitter(Qt.Orientation.Vertical)
 
-        # 1. 实时EEG波形 (主区域, 占最大空间)
-        wave_group = QGroupBox("实时EEG波形 (6通道)")
-        wave_group.setStyleSheet("QGroupBox { border: 1px solid #E5E5EA; border-radius: 4px; margin-top: 8px; padding-top: 4px; } QGroupBox::title { font-size: 11px; font-weight: 600; color: #1A1A1A; subcontrol-origin: margin; left: 6px; padding: 0 4px; }")
+        # 1. 实时波形 (EEG + IMU Tab切换)
+        self.tab_widget = QtWidgets.QTabWidget()
+        self.tab_widget.setStyleSheet("QTabWidget::pane { border: 1px solid #E5E5EA; border-radius: 4px; } QTabBar::tab { font-size: 11px; font-weight: 600; padding: 4px 12px; } QTabBar::tab:selected { background: #1A1A1A; color: #FFFFFF; }")
+
+        # --- EEG Tab ---
+        eeg_tab = QWidget()
+        eeg_layout = QVBoxLayout(eeg_tab)
+        eeg_layout.setContentsMargins(2, 2, 2, 2)
+        eeg_layout.setSpacing(2)
+        wave_group = QGroupBox("")
+        wave_group.setStyleSheet("QGroupBox { border: none; margin-top: 0px; padding-top: 0px; } QGroupBox::title { font-size: 11px; font-weight: 600; color: #1A1A1A; subcontrol-origin: margin; left: 6px; padding: 0 4px; }")
         wave_grid = QGridLayout()
         wave_grid.setContentsMargins(2, 2, 2, 2)
         wave_grid.setSpacing(2)
@@ -450,7 +462,37 @@ class Page13Widget(QWidget):
             self.plots[i] = plot
             wave_grid.addWidget(plot, i // 3, i % 3)
         wave_group.setLayout(wave_grid)
-        v_splitter.addWidget(wave_group)
+        eeg_layout.addWidget(wave_group)
+        self.tab_widget.addTab(eeg_tab, "EEG")
+
+        # --- IMU Tab ---
+        imu_tab = QWidget()
+        imu_layout = QVBoxLayout(imu_tab)
+        imu_layout.setContentsMargins(2, 2, 2, 2)
+        imu_layout.setSpacing(2)
+        imu_group = QGroupBox("")
+        imu_group.setStyleSheet("QGroupBox { border: none; margin-top: 0px; padding-top: 0px; } QGroupBox::title { font-size: 11px; font-weight: 600; color: #1A1A1A; subcontrol-origin: margin; left: 6px; padding: 0 4px; }")
+        imu_grid = QGridLayout()
+        imu_grid.setContentsMargins(2, 2, 2, 2)
+        imu_grid.setSpacing(2)
+        for i in range(9):
+            plot = OptimizedChannelPlot(i)
+            plot.title_label.setText(self._imu_labels[i])
+            plot.setMinimumHeight(60)
+            match i:
+                case 6:
+                    plot.plot_widget.setYRange(-200.0, 0) 
+                case 7:
+                    plot.plot_widget.setYRange(0, 200.0) 
+                case 8:
+                    plot.plot_widget.setYRange(-100.0, 100.0)
+            self.imu_plots[i] = plot
+            imu_grid.addWidget(plot, i // 3, i % 3)
+        imu_group.setLayout(imu_grid)
+        imu_layout.addWidget(imu_group)
+        self.tab_widget.addTab(imu_tab, "IMU")
+
+        v_splitter.addWidget(self.tab_widget)
 
         # 2. 系统日志
         log_group = QGroupBox("系统日志")
@@ -843,6 +885,14 @@ class Page13Widget(QWidget):
         else:
             self._log("警告: 未提供udp_receiver，无法接收EEG数据")
 
+    def _connect_imu_stream(self):
+        """连接IMU数据流到波形显示"""
+        if self.imu_receiver:
+            self.imu_receiver.imu_data_received.connect(self._on_imu_packet)
+            self._log("已连接IMU数据流")
+        else:
+            self._log("警告: 未提供imu_receiver，无法接收IMU数据")
+
     def _on_eeg_packet(self, packet):
         """处理EEG数据包"""
         self._last_packet_time = time.time()
@@ -854,6 +904,39 @@ class Page13Widget(QWidget):
             start_ts = base_ts - (n - 1) * interval
             timestamps = [start_ts + i * interval for i in range(n)]
             self.plots[ch].add_batch(timestamps, packet.data)
+
+    def _on_imu_packet(self, packets: list):
+        """处理IMU数据包列表，显示到IMU波形组件
+
+        packets: List[Dict]，每个Dict包含:
+            unity_ts(float), hw_ts(int), acc[3], gyr[3], gnt[3], mark, seq
+        """
+        if not packets:
+            return
+
+        # IMU数据映射到9个显示通道:
+        # 0=AccX, 1=AccY, 2=AccZ, 3=GyrX, 4=GyrY, 5=GyrZ, 6=GntX, 7=GntY, 8=GntZ
+        imu_data = {i: ([], []) for i in range(9)}  # {ch: (timestamps, values)}
+
+        for pkt in packets:
+            ts = pkt.get('system_ts', pkt.get('unity_ts', time.time()))
+            acc = pkt.get('acc', [0, 0, 0])
+            gyr = pkt.get('gyr', [0, 0, 0])
+            gnt = pkt.get('gnt', [0, 0, 0])
+
+            imu_data[0][0].append(ts);  imu_data[0][1].append(acc[0])
+            imu_data[1][0].append(ts);  imu_data[1][1].append(acc[1])
+            imu_data[2][0].append(ts);  imu_data[2][1].append(acc[2])
+            imu_data[3][0].append(ts);  imu_data[3][1].append(gyr[0])
+            imu_data[4][0].append(ts);  imu_data[4][1].append(gyr[1])
+            imu_data[5][0].append(ts);  imu_data[5][1].append(gyr[2])
+            imu_data[6][0].append(ts);  imu_data[6][1].append(gnt[0])
+            imu_data[7][0].append(ts);  imu_data[7][1].append(gnt[1])
+            imu_data[8][0].append(ts);  imu_data[8][1].append(gnt[2])
+
+        for ch in range(9):
+            if ch in self.imu_plots and imu_data[ch][0]:
+                self.imu_plots[ch].add_batch(imu_data[ch][0], imu_data[ch][1])
 
     def _check_eeg_status(self):
         """检查EEG连接状态"""
