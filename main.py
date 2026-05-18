@@ -29,6 +29,7 @@ from page13 import Page13Widget
 
 # 导入新增的数据管理组件
 from udp_receiver import UdpEegReceiver
+from imu_receiver import UdpImuReceiver
 from data_manager import DataManager, ExperimentConfig
 
 
@@ -90,6 +91,9 @@ class Ui_MainWindow(QMainWindow):
         # 启动线程
         self.data_thread.start()
 
+        # 创建IMU接收器（需在setup_data_connections之前，因为连接信号需要用到）
+        self.imu_receiver = UdpImuReceiver(host='0.0.0.0', port=30301)
+
         # 设置信号槽连接
         self.setup_data_connections()
 
@@ -99,6 +103,13 @@ class Ui_MainWindow(QMainWindow):
             print(f"UDP接收器已启动，监听 {self.udp_receiver.host}:{self.udp_receiver.port}")
         except Exception as e:
             print(f"启动UDP接收器失败: {e}")
+        
+        # 启动IMU接收器
+        try:
+            self.imu_receiver.start()
+            print(f"IMU接收器已启动，监听 {self.imu_receiver.host}:{self.imu_receiver.port}")
+        except Exception as e:
+            print(f"启动IMU接收器失败: {e}")
 
     def load_config(self):
         """加载配置文件"""
@@ -131,6 +142,10 @@ class Ui_MainWindow(QMainWindow):
         # 将同步偏移量传递给 DataManager
         self.udp_receiver.sync_established.connect(self.data_manager.set_sync_offset)
 
+        # IMU数据流连接
+        self.imu_receiver.imu_data_received.connect(self.data_manager.write_imu_batch)
+        self.imu_receiver.error_occurred.connect(self.on_error_occurred)
+        
         # 数据管理器信号连接
         self.data_manager.recording_started.connect(self.on_recording_started)
         self.data_manager.recording_stopped.connect(self.on_recording_stopped)
@@ -344,6 +359,10 @@ class Ui_MainWindow(QMainWindow):
         # 停止UDP接收器
         if hasattr(self, 'udp_receiver'):
             self.udp_receiver.stop()
+        
+        # 停止IMU接收器
+        if hasattr(self, 'imu_receiver'):
+            self.imu_receiver.stop()
 
         # 停止数据记录
         if hasattr(self, 'data_manager'):

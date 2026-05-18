@@ -106,7 +106,7 @@ class UnityRobotBridge(QtCore.QObject):
         self.sock_send: Optional[socket.socket] = None
 
         # 客户端列表
-        self.clients: Dict[Tuple[str, int], float] = {}
+        self.clients: Dict[str, Dict[str, Any]] = {}
         self.lock = threading.Lock()
 
         # 发送队列 (解耦主线程与网络IO)
@@ -144,6 +144,10 @@ class UnityRobotBridge(QtCore.QObject):
             self.send_thread = threading.Thread(target=self._send_loop, daemon=True, name="Bridge-Send")
             self.send_thread.start()
 
+            # 5. 启动广播线程 (修复: 原本忘记启动该线程, 导致Unity一直无法自动发现)
+            self.broadcast_thread = threading.Thread(target=self._broadcast_loop, daemon=True, name="Bridge-Broadcast")
+            self.broadcast_thread.start()
+
             self.log_message.emit(f"通信桥已启动: 心跳端口 {UNITY_HEARTBEAT_PORT} | 发送端口已就绪")
         except Exception as e:
             self.log_message.emit(f"通信桥启动失败: {e}")
@@ -170,6 +174,21 @@ class UnityRobotBridge(QtCore.QObject):
                     pass
         self.sock_listen = None
         self.sock_send = None
+    
+    def _broadcast_loop(self):
+        """持续广播发现包，让Unity启动后能自动发现PC (无论谁先启动)"""
+        discovery_msg = {"type": "discovery", "timestamp": time.time()}
+        payload = self._pack_json(discovery_msg)
+        broadcast_addr = ('<broadcast>', UNITY_CMD_PORT)
+        loopback_addr = ('127.0.0.1', UNITY_CMD_PORT)
+        while self.running:
+            try:
+                if self.sock_send:
+                    self.sock_send.sendto(payload, broadcast_addr)
+                    self.sock_send.sendto(payload, loopback_addr)  # 同机运行时通过127.0.0.1穿透
+            except Exception:
+                pass
+            time.sleep(1.0)  # 每秒广播一次
 
     def _next_seq(self) -> int:
         with self._seq_lock:
@@ -181,28 +200,37 @@ class UnityRobotBridge(QtCore.QObject):
         while self.running and self.sock_listen:
             try:
                 data, addr = self.sock_listen.recvfrom(1024)
-                msg = json.loads(data.decode('utf-8'))
+                try:
+                    msg = json.loads(data.decode('utf-8'))
+                except Exception as e:
+                    # 避免默默忽略解析错误
+                    self.log_message.emit(f"从 {addr} 收到异常数据格式: {e}")
+                    continue
+
                 if msg.get("type") == "hello":
-                    client_key = (addr[0], UNITY_CMD_PORT)
+                    client_id = msg.get("client_id", addr[0])
                     with self.lock:
-                        is_new = client_key not in self.clients
-                        self.clients[client_key] = time.time()
+                        is_new = client_id not in self.clients
+                        self.clients[client_id] = {"ip": addr[0], "last_seen": time.time()}
                         if is_new:
-                            self.log_message.emit(f"Unity客户端接入: {addr[0]}")
+                            self.log_message.emit(f"Unity客户端接入: {addr[0]} (id={client_id[:8]}...)")
                     self.unity_status_changed.emit(len(self.clients), "在线")
             except socket.timeout:
                 pass
-            except Exception:
+            except Exception as e:
+                # 把网络层的异常抛出来看看
+                # self.log_message.emit(f"监听循环异常: {e}") # 屏蔽大量的网络报错，但保留异常捕获结构
                 pass
 
             # 超时清理 (每0.5秒至少执行一次)
             with self.lock:
                 now = time.time()
-                timeout_keys = [k for k, v in self.clients.items() if now - v > 10.0]
-                for k in timeout_keys:
-                    del self.clients[k]
-                    self.log_message.emit(f"Unity客户端断开: {k[0]}")
-                if timeout_keys:
+                timeout_ids = [cid for cid, info in self.clients.items() if now - info["last_seen"] > 10.0]
+                for cid in timeout_ids:
+                    ip = self.clients[cid]["ip"]
+                    del self.clients[cid]
+                    self.log_message.emit(f"Unity客户端断开: {ip}")
+                if timeout_ids:
                     self.unity_status_changed.emit(len(self.clients), "在线" if self.clients else "离线")
 
     def _send_loop(self):
@@ -245,10 +273,14 @@ class UnityRobotBridge(QtCore.QObject):
         payload = self._pack_json(msg)
 
         with self.lock:
-            clients_copy = list(self.clients.keys())
+            clients_copy = list(self.clients.values())
 
-        for client_addr in clients_copy:
-            self._enqueue(client_addr, payload, f"config->{client_addr[0]}")
+        for client_info in clients_copy:
+            client_addr = (client_info["ip"], UNITY_CMD_PORT)
+            self._enqueue(client_addr, payload, f"config->{client_info['ip']}")
+        
+        # 【新增】同时广播，确保未注册的Unity也能收到
+        self._enqueue(('<broadcast>', UNITY_CMD_PORT), payload, "config->broadcast")
 
         self.log_message.emit(f"→ Unity Config 已发送 (freqs={[t['freq'] for t in targets]}, clients={len(clients_copy)})")
 
@@ -268,10 +300,14 @@ class UnityRobotBridge(QtCore.QObject):
         payload = self._pack_json(msg)
 
         with self.lock:
-            clients_copy = list(self.clients.keys())
+            clients_copy = list(self.clients.values())
 
-        for client_addr in clients_copy:
-            self._enqueue(client_addr, payload, f"exp/{action}->{client_addr[0]}")
+        for client_info in clients_copy:
+            client_addr = (client_info["ip"], UNITY_CMD_PORT)
+            self._enqueue(client_addr, payload, f"exp/{action}->{client_info['ip']}")
+        
+        # 【新增】同时广播，确保未注册的Unity也能收到
+        self._enqueue(('<broadcast>', UNITY_CMD_PORT), payload, f"exp/{action}->broadcast")
 
         status = f"clients={len(clients_copy)}" if clients_copy else "无客户端"
         self.log_message.emit(f"→ Unity: {action} {label} ({status})")
@@ -284,10 +320,15 @@ class UnityRobotBridge(QtCore.QObject):
         payload = self._pack_json(msg)
 
         with self.lock:
-            clients_copy = list(self.clients.keys())
+            clients_copy = list(self.clients.values())
 
-        for client_addr in clients_copy:
-            self._enqueue(client_addr, payload, f"feedback/{action}->{client_addr[0]}")
+        for client_info in clients_copy:
+            client_addr = (client_info["ip"], UNITY_CMD_PORT)
+            self._enqueue(client_addr, payload, f"feedback/{action}->{client_info['ip']}")
+        
+        # 【新增】同时广播，确保未注册的Unity也能收到
+        self._enqueue(('<broadcast>', UNITY_CMD_PORT), payload, f"feedback/{action}->broadcast")
+        
         self.log_message.emit(f"→ Unity Feedback: {action}")
 
     def send_robot_command(self, action: str, speed: float = 0.0):
@@ -916,6 +957,13 @@ class Page13Widget(QWidget):
         self.btn_stop_exp.setEnabled(True)
         self.btn_start_trial.setEnabled(True)
         self._update_status_display()
+
+        # 先设置实验控制模式，防止BCIClient自动干预视觉
+        self.bridge.send_experiment_command("init", -1, 0.0)
+        # 获取配置并发送到Unity
+        configs = self._get_target_configs()
+        self.bridge.send_config_to_all(configs)
+
         self.update_context.emit({"phase": "ready", "config": {
             "participant": name,
             "type": "ar_robot_ssvep",
@@ -927,12 +975,6 @@ class Page13Widget(QWidget):
                 "target_configs": configs
             }
         }})
-
-        # 先设置实验控制模式，防止BCIClient自动干预视觉
-        self.bridge.send_experiment_command("init", -1, 0.0)
-        # 发送频率配置到Unity
-        configs = self._get_target_configs()
-        self.bridge.send_config_to_all(configs)
 
         # 构建按被试分层的保存路径: base_path/姓名/年份_日期_时间/
         base_path = self.path_label.text()

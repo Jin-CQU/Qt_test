@@ -1,0 +1,215 @@
+"""
+IMU UDP数据接收模块
+接收来自Unity IMUStreamer的二进制数据包 (端口30301)
+
+帧格式 (大端):
+  帧头:     0xAE 0xAE
+  包序号:   uint16
+  IMU条数:  uint8
+  Mark:     uint8
+  Unity时间: double (秒)
+  IMU数据:  N × 48 bytes (hw_ts: uint64, acc[3]: float, gyr[3]: float, gnt[3]: float, reserved: float)
+  CRC-8:    多项式 0xD5
+"""
+
+import socket
+import threading
+import struct
+import logging
+from typing import List, Dict, Any
+from PyQt6.QtCore import QObject, pyqtSignal
+
+
+class UdpImuReceiver(QObject):
+    """
+    UDP IMU数据接收器 - PyQt6版本
+    负责接收来自Unity AR眼镜的IMU二进制数据包
+    """
+
+    # 信号定义
+    imu_data_received = pyqtSignal(list)  # 接收到IMU数据时发出，参数为List[Dict]
+    status_changed = pyqtSignal(str, int)  # 状态变化：(状态字符串, 包数量)
+    error_occurred = pyqtSignal(str)  # 错误发生
+
+    def __init__(self, host='0.0.0.0', port=30301, buffer_size=8192):
+        """
+        初始化IMU UDP接收器
+
+        Args:
+            host: 监听的主机地址
+            port: 监听的端口号 (默认30301)
+            buffer_size: 接收缓冲区大小
+        """
+        super().__init__()
+        self.host = host
+        self.port = port
+        self.buffer_size = buffer_size
+        self.socket = None
+        self.running = False
+        self.packet_count = 0
+        self.logger = logging.getLogger('UdpImuReceiver')
+
+        # CRC-8 校验表 (多项式 0xD5，与Unity端一致)
+        self._crc_table = self._init_crc_table()
+
+    def _init_crc_table(self):
+        """初始化CRC-8查表"""
+        table = []
+        for i in range(256):
+            cur = i
+            for j in range(8):
+                if (cur & 0x80) != 0:
+                    cur = (cur << 1) ^ 0xD5
+                else:
+                    cur <<= 1
+            table.append(cur & 0xFF)
+        return table
+
+    def _calc_crc(self, data: bytes, length: int) -> int:
+        """计算CRC-8校验值"""
+        crc = 0
+        for i in range(length):
+            crc = self._crc_table[crc ^ data[i]]
+        return crc
+
+    def start(self):
+        """启动IMU接收器"""
+        if self.running:
+            self.logger.warning("IMU接收器已经在运行中")
+            return
+
+        try:
+            self.running = True
+            self.socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+
+            # 增加socket接收缓冲区大小，减少丢包
+            try:
+                self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 2 * 1024 * 1024)
+                actual_buffer = self.socket.getsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF)
+                self.logger.info(f"IMU Socket接收缓冲区大小: {actual_buffer} 字节")
+            except Exception as e:
+                self.logger.warning(f"设置IMU socket缓冲区失败: {e}")
+
+            self.socket.bind((self.host, self.port))
+            self.socket.settimeout(0.1)  # 100ms超时以确保干净关闭
+
+            self.receiver_thread = threading.Thread(
+                target=self._receive_loop,
+                daemon=True,
+                name="UDP-IMU-Receiver"
+            )
+            self.receiver_thread.start()
+            self.logger.info(f"IMU接收器已启动，监听 {self.host}:{self.port}")
+
+        except Exception as e:
+            self.running = False
+            self.logger.error(f"启动IMU接收器失败: {e}")
+            self.error_occurred.emit(f"启动IMU接收器失败: {e}")
+            raise
+
+    def stop(self):
+        """停止IMU接收器"""
+        if not self.running:
+            return
+
+        self.running = False
+        if self.socket:
+            self.socket.close()
+
+        if hasattr(self, 'receiver_thread') and self.receiver_thread.is_alive():
+            self.receiver_thread.join(timeout=2.0)
+
+        self.logger.info("IMU接收器已停止")
+
+    def _receive_loop(self):
+        """接收循环，在单独线程中运行"""
+        while self.running:
+            try:
+                data, addr = self.socket.recvfrom(self.buffer_size)
+
+                # 解析IMU数据包
+                packets = self._parse_imu_packet(data)
+
+                if packets:
+                    self.packet_count += 1
+                    self.imu_data_received.emit(packets)
+
+            except socket.timeout:
+                continue
+            except Exception as e:
+                if self.running:  # 只在运行状态下记录错误
+                    self.logger.error(f"接收IMU数据时出错: {e}")
+                    self.error_occurred.emit(f"接收IMU数据时出错: {e}")
+
+    def _parse_imu_packet(self, data: bytes) -> List[Dict[str, Any]]:
+        """
+        解析IMU二进制数据包
+
+        Args:
+            data: 原始UDP数据包
+
+        Returns:
+            解析后的IMU数据字典列表，每条字典包含:
+            - unity_ts: float, Unity时间戳
+            - hw_ts: int, 硬件时间戳 (μs)
+            - acc: [x, y, z], 加速度
+            - gyr: [x, y, z], 陀螺仪
+            - gnt: [x, y, z], 地磁计/姿态
+            - mark: int, 事件标记
+            - seq: int, 包序号
+        """
+        packets = []
+
+        # 最小长度检查
+        if len(data) < 15:
+            return packets
+
+        # 帧头检查
+        if data[0] != 0xAE or data[1] != 0xAE:
+            return packets
+
+        try:
+            # 解析帧头信息 (大端)
+            seq = struct.unpack('>H', data[2:4])[0]
+            count = data[4]
+            mark = data[5]
+            unity_ts = struct.unpack('>d', data[6:14])[0]
+
+            # 验证数据长度
+            expected_len = 15 + 48 * count
+            if len(data) != expected_len:
+                self.logger.warning(f"IMU包长度异常: 期望{expected_len}, 实际{len(data)}, 条数={count}")
+                return packets
+
+            # CRC-8 校验 (最后一个字节是CRC，覆盖前面所有数据)
+            crc_received = data[-1]
+            crc_calculated = self._calc_crc(data, len(data) - 1)
+            if crc_received != crc_calculated:
+                self.logger.warning(f"IMU CRC校验失败: 包序号={seq}, 期望={crc_calculated}, 实际={crc_received}")
+                return packets
+
+            # 解析每条IMU数据
+            for i in range(count):
+                offset = 14 + i * 48
+                hw_ts = struct.unpack('>Q', data[offset:offset+8])[0]
+                values = struct.unpack('>9f', data[offset+8:offset+44])
+                ax, ay, az, gx, gy, gz, mx, my, mz, _ = values
+
+                packets.append({
+                    'unity_ts': unity_ts,
+                    'hw_ts': hw_ts,
+                    'acc': [ax, ay, az],
+                    'gyr': [gx, gy, gz],
+                    'gnt': [mx, my, mz],
+                    'mark': mark,
+                    'seq': seq
+                })
+
+        except Exception as e:
+            self.logger.error(f"解析IMU包失败: {e}")
+
+        return packets
+
+    def get_packet_count(self) -> int:
+        """获取已接收的IMU数据包数量"""
+        return self.packet_count

@@ -38,6 +38,10 @@ class DataManager(QObject):
         self.csv_files = {}   # {channel_id: file_handle}
         self.csv_writers = {} # {channel_id: csv_writer}
         
+        # IMU 文件
+        self.imu_file = None
+        self.imu_writer = None
+        
         # 状态缓存
         self.current_config = ExperimentConfig()
         self.current_page = "unknown"
@@ -78,6 +82,10 @@ class DataManager(QObject):
                 self.csv_writers = {}
                 self.pending_markers = {}
                 self.events_log = [] # 清空事件日志
+                
+                # 打开 IMU 文件
+                self._open_imu_file()
+                
                 self.is_recording = True
                 
                 self.recording_started.emit(self.base_filepath)
@@ -99,6 +107,10 @@ class DataManager(QObject):
                     f.close()
                 self.csv_files.clear()
                 self.csv_writers.clear()
+                
+                # 关闭 IMU 文件
+                self._close_imu_file()
+                
                 self.is_recording = False
                 
                 # 更新结束时间
@@ -174,6 +186,34 @@ class DataManager(QObject):
         self.csv_files[channel_id] = f
         self.csv_writers[channel_id] = writer
 
+    def _open_imu_file(self):
+        """打开IMU数据文件"""
+        if not self.base_filepath:
+            return
+        try:
+            path = f"{self.base_filepath}_imu.csv"
+            self.imu_file = open(path, 'w', newline='', encoding='utf-8')
+            self.imu_writer = csv.writer(self.imu_file)
+            self.imu_writer.writerow([
+                "UnityTimestamp", "HW_Timestamp", "AccX", "AccY", "AccZ",
+                "GyrX", "GyrY", "GyrZ", "GntX", "GntY", "GntZ", "Mark"
+            ])
+            print(f"[DataManager] IMU文件已创建: {path}")
+        except Exception as e:
+            print(f"[DataManager] 创建IMU文件失败: {e}")
+
+    def _close_imu_file(self):
+        """关闭IMU数据文件"""
+        if self.imu_file:
+            try:
+                self.imu_file.close()
+                print("[DataManager] IMU文件已关闭")
+            except Exception as e:
+                print(f"[DataManager] 关闭IMU文件失败: {e}")
+            finally:
+                self.imu_file = None
+                self.imu_writer = None
+
     @pyqtSlot(str, dict)
     def handle_event_marker(self, marker_name: str, metadata: dict):
         """槽函数：处理事件标记"""
@@ -227,6 +267,31 @@ class DataManager(QObject):
     def set_current_page(self, page_name: str):
         self.current_page = page_name
         
+    @pyqtSlot(list)
+    def write_imu_batch(self, packets: list):
+        """槽函数：接收并写入IMU数据包列表 (高频调用)"""
+        if not self.is_recording or not self.imu_writer:
+            return
+        try:
+            for pkt in packets:
+                row = [
+                    f"{pkt['unity_ts']:.6f}",
+                    str(pkt['hw_ts']),
+                    f"{pkt['acc'][0]:.4f}",
+                    f"{pkt['acc'][1]:.4f}",
+                    f"{pkt['acc'][2]:.4f}",
+                    f"{pkt['gyr'][0]:.4f}",
+                    f"{pkt['gyr'][1]:.4f}",
+                    f"{pkt['gyr'][2]:.4f}",
+                    f"{pkt['gnt'][0]:.4f}",
+                    f"{pkt['gnt'][1]:.4f}",
+                    f"{pkt['gnt'][2]:.4f}",
+                    str(pkt.get('mark', 0))
+                ]
+                self.imu_writer.writerow(row)
+        except Exception as e:
+            print(f"IMU Write Error: {e}")
+
     def add_event_marker(self, event_name: str, phase: str = None, page_name: str = None, metadata: Dict[str, Any] = None):
         # Wrapper for handle_event_marker
         self.handle_event_marker(event_name, metadata or {})
