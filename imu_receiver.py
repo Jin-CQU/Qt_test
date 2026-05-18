@@ -188,11 +188,11 @@ class UdpImuReceiver(QObject):
                 self.logger.warning(f"IMU CRC校验失败: 包序号={seq}, 期望={crc_calculated}, 实际={crc_received}")
                 return packets
 
-            # 解析每条IMU数据
+            # 解析每条IMU数据 (48 bytes: hw_ts(8B) + acc3/gyr3/gnt3/reserved(10 floats, 40B))
             for i in range(count):
                 offset = 14 + i * 48
                 hw_ts = struct.unpack('>Q', data[offset:offset+8])[0]
-                values = struct.unpack('>9f', data[offset+8:offset+44])
+                values = struct.unpack('>10f', data[offset+8:offset+48])
                 ax, ay, az, gx, gy, gz, mx, my, mz, _ = values
 
                 packets.append({
