@@ -422,7 +422,22 @@ class Page13Widget(QWidget):
         self._setup_ui()
         self._connect_data_stream()
         self._connect_imu_stream()
-        self.bridge.start()
+        # 移除 __init__ 中的自启动，改为在 showEvent 中启动，避免与其他页面（如page12）端口冲突
+        # self.bridge.start()
+
+    def showEvent(self, event):
+        """当页面显示时自动启动通信桥"""
+        super().showEvent(event)
+        if not self.bridge.running:
+            self.bridge.start()
+            self._log("页面已显示，自动启动通信桥")
+
+    def hideEvent(self, event):
+        """当页面隐藏时自动停止通信桥"""
+        super().hideEvent(event)
+        if self.bridge.running:
+            self.bridge.stop()
+            self._log("页面已隐藏，自动停止通信桥")
 
     # ================= UI 构建 =================
     def _setup_ui(self):
