@@ -318,6 +318,10 @@ class Ui_MainWindow(QMainWindow):
     def handle_record_request(self, start: bool, params: dict):
         """主线程处理录制请求，转发给子线程"""
         if start:
+            # 每次开始录制前重置 IMU 时间同步，确保 SystemTimestamp 与 PC 时钟对齐
+            if hasattr(self, 'imu_receiver'):
+                self.imu_receiver.reset_sync()
+
             # 优先使用参数中的存储路径，否则使用默认路径
             storage_path = params.get('storage_path')
             if storage_path and os.path.isdir(storage_path):

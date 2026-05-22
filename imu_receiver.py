@@ -52,6 +52,8 @@ class UdpImuReceiver(QObject):
         # 时间同步: 第一个包建立 sync_offset，将 Unity 时间转换为 PC 系统时间
         self.sync_offset = 0.0
         self.synced = False
+        self._last_unity_ts = 0.0  # 上一次收到的 Unity 时间，用于检测重启/跳变
+        self._sync_reset_threshold = 60.0  # Unity 时间回退超过此阈值则重新同步
 
         # CRC-8 校验表 (多项式 0xD5，与Unity端一致)
         self._crc_table = self._init_crc_table()
@@ -125,6 +127,14 @@ class UdpImuReceiver(QObject):
 
         self.logger.info("IMU接收器已停止")
 
+    def reset_sync(self):
+        """手动重置时间同步，下次收到数据包时重新校准。
+        建议在每次开始新录制会话时调用，确保 IMU 时间戳与 PC 时钟对齐。
+        """
+        self.synced = False
+        self._last_unity_ts = 0.0
+        self.logger.info("IMU时间同步已重置，等待下次数据包重新校准")
+
     def _receive_loop(self):
         """接收循环，在单独线程中运行"""
         while self.running:
@@ -135,11 +145,26 @@ class UdpImuReceiver(QObject):
                 packets = self._parse_imu_packet(data)
 
                 if packets:
-                    # 时间同步: 第一个包建立 sync_offset = PC系统时间 - Unity时间
+                    current_unity_ts = packets[0]['unity_ts']
+
+                    # 检测 Unity 时间大幅回退 (说明 AR 设备/Unity APP 重启了)
+                    if self.synced and self._last_unity_ts > 0:
+                        ts_drop = self._last_unity_ts - current_unity_ts
+                        if ts_drop > self._sync_reset_threshold:
+                            self.logger.warning(
+                                f"检测到 Unity 时间回退 {ts_drop:.1f}s "
+                                f"(上次={self._last_unity_ts:.3f}, 当前={current_unity_ts:.3f})，"
+                                f"判定为 AR 设备重启，重置时间同步"
+                            )
+                            self.synced = False
+
+                    # 时间同步: 首包或重同步时建立 sync_offset = PC系统时间 - Unity时间
                     if not self.synced:
                         self.sync_offset = time.time() - packets[0]['unity_ts']
                         self.synced = True
                         self.logger.info(f"IMU时间同步已建立，偏移量: {self.sync_offset:.6f}s")
+
+                    self._last_unity_ts = packets[-1]['unity_ts']
 
                     # 给每个 packet 附加 PC 系统时间戳
                     for pkt in packets:
