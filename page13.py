@@ -67,9 +67,9 @@ SAMPLING_RATE = 1000
 # 注意: 频率可在UI中随时修改，不硬编码
 DEFAULT_TARGET_CONFIGS = [
     {"label": "Forward", "freq": 8.0,  "phase": 0.00, "trials": 20},
-    {"label": "Left",    "freq": 9.0, "phase": 0.75, "trials": 20},
-    {"label": "Right",   "freq": 10.0,  "phase": 0.25, "trials": 20},
-    {"label": "Back",    "freq": 11.0, "phase": 0.50, "trials": 20},
+    {"label": "Left",    "freq": 9.0, "phase": 0.25, "trials": 20},
+    {"label": "Right",   "freq": 10.0,  "phase": 0.50, "trials": 20},
+    {"label": "Back",    "freq": 11.0, "phase": 0.75, "trials": 20},
 ]
 
 # 默认实验参数
