@@ -283,13 +283,23 @@ class DataManager(QObject):
         
     @pyqtSlot(list)
     def write_imu_batch(self, packets: list):
-        """槽函数：接收并写入IMU数据包列表 (高频调用)"""
+        """槽函数：接收并写入IMU数据包列表 (高频调用)
+
+        SystemTimestamp 不再依赖 imu_receiver 的 sync_offset (一次校准、容易漂移/错位)，
+        而是用 HW_Timestamp(ns) 的相对差分重建精确时间轴，锚定到写入时刻的 time.time()。
+        这样无论 imu_receiver 何时建立同步，SystemTimestamp 始终与 EEG Timestamp 处于
+        同一 PC 时钟域。
+        """
         if not self.is_recording or not self.imu_writer:
             return
         try:
+            base_pc_ts = time.time()
+            base_hw_ns = packets[0]['hw_ts']
+
             for pkt in packets:
+                pc_ts = base_pc_ts + (pkt['hw_ts'] - base_hw_ns) / 1e9
                 row = [
-                    f"{pkt.get('system_ts', pkt['unity_ts']):.6f}",
+                    f"{pc_ts:.6f}",
                     f"{pkt['unity_ts']:.6f}",
                     str(pkt['hw_ts']),
                     f"{pkt['acc'][0]:.4f}",
