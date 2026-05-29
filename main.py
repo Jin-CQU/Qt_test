@@ -61,6 +61,10 @@ class Ui_MainWindow(QMainWindow):
             self.page_13.send_marker.connect(self.data_manager.handle_event_marker)
             self.page_13.update_context.connect(self.data_manager.update_experiment_context)
 
+        # 按页面切换动态管理数据信号连接，避免非活跃页面浪费事件循环
+        self.stackedWidget.currentChanged.connect(self._on_page_changed)
+        self._on_page_changed(self.stackedWidget.currentIndex())
+
     def init_data_system(self):
         """初始化数据接收和管理系统"""
         # 加载配置文件
@@ -133,8 +137,7 @@ class Ui_MainWindow(QMainWindow):
         # UDP接收器信号连接
         # 1. 数据流: UDP -> DataManager (自动使用 QueuedConnection，因为 DataManager 在子线程)
         self.udp_receiver.data_received.connect(self.data_manager.write_data_packet)
-        # 2. 数据流: UDP -> UI (用于波形显示)
-        self.udp_receiver.data_received.connect(self.on_data_received)
+        # 2. Page9 数据流已改为按页面切换动态管理 (见 _on_page_changed)
         
         self.udp_receiver.status_changed.connect(self.on_status_changed)
         self.udp_receiver.error_occurred.connect(self.on_error_occurred)
@@ -151,6 +154,37 @@ class Ui_MainWindow(QMainWindow):
         self.data_manager.recording_stopped.connect(self.on_recording_stopped)
         self.data_manager.event_marked.connect(self.on_event_marked)
         self.data_manager.error_occurred.connect(self.on_error_occurred)
+
+    # ================= 页面切换信号管理 =================
+    def _on_page_changed(self, index):
+        """页面切换：先断开所有页面的数据信号，再连接当前页面"""
+        self._disconnect_all_page_signals()
+
+        widget = self.stackedWidget.widget(index)
+        if widget is getattr(self, 'page_9', None):
+            self.udp_receiver.data_received.connect(self.on_data_received)
+        elif widget is getattr(self, 'page_12', None):
+            self.page_12.connect_data_signals()
+        elif widget is getattr(self, 'page_13', None):
+            self.page_13.connect_data_signals()
+
+    def _disconnect_all_page_signals(self):
+        """断开 Page9/12/13 的所有数据信号"""
+        # Page9
+        try: self.udp_receiver.data_received.disconnect(self.on_data_received)
+        except TypeError: pass
+        if hasattr(self, '_update_timer') and self._update_timer.isActive():
+            self._update_timer.stop()
+        if hasattr(self, '_data_update_queue'):
+            self._data_update_queue.clear()
+
+        # Page12
+        if hasattr(self, 'page_12'):
+            self.page_12.disconnect_data_signals()
+
+        # Page13
+        if hasattr(self, 'page_13'):
+            self.page_13.disconnect_data_signals()
 
     def on_data_received(self, packet):
         """处理接收到的数据"""

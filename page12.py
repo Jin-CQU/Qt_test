@@ -746,12 +746,21 @@ class Page12Widget(QWidget):
         self.worker.inference_result.connect(self.update_result)
         self.worker.client_status_changed.connect(lambda n: self.client_count_label.setText(str(n)))
         
-        # 连接数据流
-        if self.udp_receiver:
-            # 1. 传给 Worker 进行推理
+        # 数据信号连接由 main.py 按页面切换动态管理，避免非活跃页面浪费事件循环
+
+    def connect_data_signals(self):
+        """连接数据信号 (由 main.py 在页面切换时调用)"""
+        if self.udp_receiver and self.worker:
             self.udp_receiver.data_received.connect(self.worker.process_packet)
-            # 2. 传给 UI 进行显示 (使用优化后的 update_waveforms)
             self.udp_receiver.data_received.connect(self.update_waveforms)
+
+    def disconnect_data_signals(self):
+        """断开数据信号 (由 main.py 在页面切换时调用)"""
+        if self.udp_receiver:
+            try: self.udp_receiver.data_received.disconnect(self.worker.process_packet)
+            except TypeError: pass
+            try: self.udp_receiver.data_received.disconnect(self.update_waveforms)
+            except TypeError: pass
 
     def toggle_system(self):
         """切换系统启动/停止状态"""

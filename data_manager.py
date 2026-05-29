@@ -51,6 +51,7 @@ class DataManager(QObject):
         # 事件缓存机制 (确保事件能被写入到数据流中)
         self.pending_markers = {} # {channel_id: [marker_list]}
         self.events_log = [] # 内存中存储所有事件，用于最后保存为JSON
+        self._pending_events = [] # 事件记录待赋时间戳 (等 marker 写入数据行时再取精确时间)
         
         # 线程锁 (虽然在独立线程运行，但为了防止外部意外调用，保留锁)
         self._lock = threading.RLock()
@@ -82,6 +83,7 @@ class DataManager(QObject):
                 self.csv_writers = {}
                 self.pending_markers = {}
                 self.events_log = [] # 清空事件日志
+                self._pending_events.clear()
                 
                 # 打开 IMU 文件
                 self._open_imu_file()
@@ -102,6 +104,14 @@ class DataManager(QObject):
         with self._lock:
             if not self.is_recording: return False
             try:
+                # 刷出尚未获得数据时间戳的事件（EEG断连兜底）
+                if self._pending_events:
+                    fallback_ts = time.time()
+                    for ev in self._pending_events:
+                        ev["timestamp"] = fallback_ts
+                        self.events_log.append(ev)
+                    self._pending_events.clear()
+
                 # 关闭所有文件
                 for f in self.csv_files.values():
                     f.close()
@@ -161,10 +171,16 @@ class DataManager(QObject):
             # 优化：每个包只有第一行带 Marker，避免冗余
             for i, val in enumerate(packet.data):
                 # 计算系统时间戳 (Hardware Timestamp + Sync Offset)
-                # 这样 CSV 中的时间戳就与 Events JSON 中的时间戳对齐了
                 base_ts = packet.hardware_timestamp + self.sync_offset
                 ts = base_ts + (i * 0.001) # 假设1kHz
-                
+
+                # Marker 写入数据行时，用此行的精确数据时间戳记录事件
+                if i == 0 and marker_str and self._pending_events:
+                    for ev in self._pending_events:
+                        ev["timestamp"] = ts
+                        self.events_log.append(ev)
+                    self._pending_events.clear()
+
                 row = [
                     f"{ts:.6f}",          # 系统时间 (已同步)
                     f"{val:.3f}",         # 原始数值
@@ -219,16 +235,14 @@ class DataManager(QObject):
         """槽函数：处理事件标记"""
         print(f"[Event] {marker_name} | Trial: {self.current_trial}")
         
-        # 记录到内存日志
+        # 记录到待赋时间戳列表 (等 marker 写入数据行时再取精确的数据时间戳)
         if self.is_recording:
-            event_record = {
+            self._pending_events.append({
                 "name": marker_name,
-                "timestamp": time.time(),
                 "trial": self.current_trial,
                 "phase": self.current_phase,
                 "metadata": metadata
-            }
-            self.events_log.append(event_record)
+            })
         
         # 将 Marker 加入到所有活跃通道的待写入队列
         # 这样下一次数据包到来时，就会把这个 Marker 写入文件

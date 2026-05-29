@@ -41,6 +41,7 @@ import threading
 import json
 import os
 import queue
+import ctypes
 from datetime import datetime
 from typing import List, Dict, Optional, Tuple
 
@@ -66,15 +67,15 @@ SAMPLING_RATE = 1000
 # 默认目标配置: 每个目标有独立的频率、相位、Trial数
 # 注意: 频率可在UI中随时修改，不硬编码
 DEFAULT_TARGET_CONFIGS = [
-    {"label": "Forward", "freq": 8.0,  "phase": 0.00, "trials": 20},
-    {"label": "Left",    "freq": 9.0, "phase": 0.25, "trials": 20},
-    {"label": "Right",   "freq": 10.0,  "phase": 0.50, "trials": 20},
-    {"label": "Back",    "freq": 11.0, "phase": 0.75, "trials": 20},
+    {"label": "Forward", "freq": 8.0,  "phase": 0.00, "trials": 10},
+    {"label": "Left",    "freq": 9.0, "phase": 0.25, "trials": 10},
+    {"label": "Right",   "freq": 10.0,  "phase": 0.50, "trials": 10},
+    {"label": "Back",    "freq": 11.0, "phase": 0.75, "trials": 10},
 ]
 
 # 默认实验参数
-DEFAULT_CUE_DURATION = 2.0
-DEFAULT_STIM_DURATION = 5.0
+DEFAULT_CUE_DURATION = 4.0
+DEFAULT_STIM_DURATION = 10.0
 DEFAULT_REST_DURATION = 2.0
 DEFAULT_ROBOT_DELAY = 2.0   # 机器人从接收指令到实际运动的延迟 (秒)
 
@@ -893,20 +894,32 @@ class Page13Widget(QWidget):
 
     # ================= 数据流连接 =================
     def _connect_data_stream(self):
-        """连接EEG数据流到波形显示"""
         if self.udp_receiver:
-            self.udp_receiver.data_received.connect(self._on_eeg_packet)
-            self._log("已连接EEG数据流")
+            self._log("EEG数据流就绪 (页面激活时自动连接)")
         else:
             self._log("警告: 未提供udp_receiver，无法接收EEG数据")
 
     def _connect_imu_stream(self):
-        """连接IMU数据流到波形显示"""
         if self.imu_receiver:
-            self.imu_receiver.imu_data_received.connect(self._on_imu_packet)
-            self._log("已连接IMU数据流")
+            self._log("IMU数据流就绪 (页面激活时自动连接)")
         else:
             self._log("警告: 未提供imu_receiver，无法接收IMU数据")
+
+    def connect_data_signals(self):
+        """连接数据信号 (由 main.py 在页面切换时调用)"""
+        if self.udp_receiver:
+            self.udp_receiver.data_received.connect(self._on_eeg_packet)
+        if self.imu_receiver:
+            self.imu_receiver.imu_data_received.connect(self._on_imu_packet)
+
+    def disconnect_data_signals(self):
+        """断开数据信号 (由 main.py 在页面切换时调用)"""
+        if self.udp_receiver:
+            try: self.udp_receiver.data_received.disconnect(self._on_eeg_packet)
+            except TypeError: pass
+        if self.imu_receiver:
+            try: self.imu_receiver.imu_data_received.disconnect(self._on_imu_packet)
+            except TypeError: pass
 
     def _on_eeg_packet(self, packet):
         """处理EEG数据包"""
@@ -1036,6 +1049,12 @@ class Page13Widget(QWidget):
 
     def _start_experiment(self):
         """开始整个实验"""
+        # 提升Windows定时器精度到1ms (默认~15.6ms)，保证QTimer触发时间准确
+        try:
+            ctypes.windll.winmm.timeBeginPeriod(1)
+        except Exception:
+            pass
+
         name = self.name_input.text().strip()
         if not name:
             QMessageBox.warning(self, "警告", "请输入被试姓名")
@@ -1246,6 +1265,11 @@ class Page13Widget(QWidget):
 
     def _finish_experiment(self):
         """完成所有Trial"""
+        try:
+            ctypes.windll.winmm.timeEndPeriod(1)
+        except Exception:
+            pass
+
         self.phase = "FINISHED"
         self.is_experiment_running = False
         self._update_status_display()
@@ -1277,6 +1301,11 @@ class Page13Widget(QWidget):
 
     def _stop_experiment(self):
         """手动停止实验"""
+        try:
+            ctypes.windll.winmm.timeEndPeriod(1)
+        except Exception:
+            pass
+
         reply = QMessageBox.question(
             self, "确认停止", "确定要停止实验吗？当前Trial的数据可能不完整。",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
