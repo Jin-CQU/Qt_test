@@ -140,6 +140,7 @@ class UdpImuReceiver(QObject):
         while self.running:
             try:
                 data, addr = self.socket.recvfrom(self.buffer_size)
+                recv_pc_ts = time.time()
 
                 # 解析IMU数据包
                 packets = self._parse_imu_packet(data)
@@ -166,9 +167,10 @@ class UdpImuReceiver(QObject):
 
                     self._last_unity_ts = packets[-1]['unity_ts']
 
-                    # 给每个 packet 附加 PC 系统时间戳
+                    # 给每个 packet 附加接收时刻的 PC 时间戳 (用于 data_manager 锚定时间轴)
                     for pkt in packets:
                         pkt['system_ts'] = pkt['unity_ts'] + self.sync_offset
+                        pkt['recv_pc_ts'] = recv_pc_ts
 
                     self.packet_count += 1
                     self.imu_data_received.emit(packets)

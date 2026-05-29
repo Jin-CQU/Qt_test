@@ -285,15 +285,14 @@ class DataManager(QObject):
     def write_imu_batch(self, packets: list):
         """槽函数：接收并写入IMU数据包列表 (高频调用)
 
-        SystemTimestamp 不再依赖 imu_receiver 的 sync_offset (一次校准、容易漂移/错位)，
-        而是用 HW_Timestamp(ns) 的相对差分重建精确时间轴，锚定到写入时刻的 time.time()。
-        这样无论 imu_receiver 何时建立同步，SystemTimestamp 始终与 EEG Timestamp 处于
-        同一 PC 时钟域。
+        SystemTimestamp 用 HW_Timestamp(ns) 差分重建精确时间轴，
+        锚定到 socket recvfrom 时刻的 recv_pc_ts，与 EEG Timestamp
+        处于同一 PC 时钟域且不受 QueuedConnection 队列延迟影响。
         """
         if not self.is_recording or not self.imu_writer:
             return
         try:
-            base_pc_ts = time.time()
+            base_pc_ts = packets[0].get('recv_pc_ts', time.time())
             base_hw_ns = packets[0]['hw_ts']
 
             for pkt in packets:
