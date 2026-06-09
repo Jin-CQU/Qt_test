@@ -496,6 +496,12 @@ class Page13Widget(QWidget):
             plot.title_label.setText(self._imu_labels[i])
             plot.setMinimumHeight(60)
             match i:
+                case 0 | 2:
+                    plot.plot_widget.setYRange(-5.0, 5.0)
+                case 1:
+                    plot.plot_widget.setYRange(4.0, 14.0)
+                case 3 | 4 | 5:
+                    plot.plot_widget.setYRange(-5.0, 5.0)
                 case 6:
                     plot.plot_widget.setYRange(-200.0, 0) 
                 case 7:
